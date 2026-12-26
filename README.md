@@ -1,5 +1,7 @@
 # SIDstring
 
+<img src="docs/icon.png" alt="SIDstring icon" width="128" align="right">
+
 Play the real SID chips in a Commodore 64 Ultimate from an electric guitar. SIDstring listens to
 the guitar through an audio interface and works out each note you pick, plus every bend, slide
 and vibrato. It plays them on the C64U's SIDs over the network, through the Ultimate DMA

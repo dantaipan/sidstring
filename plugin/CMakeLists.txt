@@ -6,6 +6,7 @@ juce_add_plugin(SidString
     PLUGIN_CODE              Sstr
     FORMATS                  VST3 AU Standalone
     PRODUCT_NAME             "SIDstring"
+    ICON_BIG                 ${CMAKE_SOURCE_DIR}/docs/icon.png   # made by tools/make_icon.py
     IS_SYNTH                 FALSE
     NEEDS_MIDI_INPUT         FALSE
     NEEDS_MIDI_OUTPUT        FALSE
