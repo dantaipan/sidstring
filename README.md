@@ -1,20 +1,158 @@
-# SIDstring (working name)
+# SIDstring
 
-Play the SID chips in a Commodore 64 Ultimate from an electric guitar: a sibling of
-[SIDwire](https://github.com/dantaipan/sidwire). Work in progress, see PLAN.md and NOTES.md.
+Play the real SID chips in a Commodore 64 Ultimate from an electric guitar. SIDstring listens to
+the guitar through an audio interface and works out each note you pick, plus every bend, slide
+and vibrato. It plays them on the C64U's SIDs over the network, through the Ultimate DMA
+Service. Nothing runs on the C64, which just sits at the BASIC prompt.
+
+SIDstring is a sibling of [SIDwire](https://github.com/dantaipan/sidwire), which does the same
+from a MIDI keyboard. It uses SIDwire's engine unchanged. SIDstring is a JUCE effect plugin
+(VST3 and AU) plus a standalone app, built and tested on macOS.
+
+**Status:** work in progress.
+
+- **Built:** the guitar synth, played on real hardware.
+- **Planned:** Spectral SID, which spreads the guitar's partials over 24 or 30 SID voices.
+- **Planned:** Digi, where a small player on the C64 plays guitar samples.
+
+[PLAN.md](PLAN.md) has the plan, and [NOTES.md](NOTES.md) has every measurement behind it.
+
+## What you need
+
+- **A C64 Ultimate** on your network, with **Web Remote Control** turned on. Turning on the
+  **Ultimate DMA Service** (in Network Settings) makes SIDstring faster. Without it, SIDstring
+  falls back to HTTP by itself.
+- **SID chips in both sockets** for everything below to work. SIDstring was developed on two
+  6581s. It plays with one chip, but Match the SIDs needs two.
+- **An electric guitar and an audio interface.** SIDstring was developed on a Focusrite
+  Scarlett 2i2 4th Gen, with the guitar in input 1.
+- **A way to hear the C64.** Its own audio out is best for playing. You can also play the
+  C64U's network audio stream through SIDstring, but it arrives about 70 ms later.
+
+Only one program can drive a C64U at a time. SIDstring and SIDwire share a lock, so quit one
+before connecting the other.
+
+## Playing
+
+1. **Setup** page: press **Find**, or type the C64U's address. If there's only one C64U on the
+   network, SIDstring connects to it by itself the first time.
+2. Press **Match the SIDs** once. It takes about 40 seconds; see below.
+3. **Play** page: pick a sound and play. **Test note** checks the connection to the C64U
+   without a guitar, and **Silence** stops every voice.
+
+| Setting | What it does |
+|---|---|
+| Sound | Square Lead, Fuzz Saw, Thin Pulse, Flute, Synth Bass, Pluck or Organ |
+| Voices | **Mono**: one note at a time, on SID 1. **Octaves**, **Fifths** and **Unison** use both SIDs |
+| Octave | Moves the C64 up or down, from −2 to +2 octaves |
+| Dynamics | How much your picking sets each note's level. At 0, every note plays at the same level |
+| Fade | **Sound**: the note fades the way the sound does. **With the string**: it also follows your guitar's level |
+| Pick sensitivity | Low, Normal or High. Raise it if soft picks or the neck pickup don't trigger notes |
+| Hum filter | Off, 50 Hz or 60 Hz. Use it when monitors or lights put mains buzz into the guitar's pickups (single coils especially) |
+| Guitar input | Auto, Input 1 or Input 2 |
+| Dry Guitar | How much of the guitar's own sound SIDstring passes to its output. At 0%, you hear only the C64 |
+| Play the C64 | When off, the guitar passes through and the C64 stays quiet |
+| C64 audio | **Mono** (the default) puts both SIDs in the middle. **Stereo** keeps the C64U's own panning |
+| Stream C64U audio | In the top bar. Plays the C64U's network audio stream through SIDstring's output |
+
+**Tips**
+
+- **Guitar level:** set the interface's input gain so hard picks peak around −12 to −6 dBFS,
+  and never clip. When the input clips, SIDstring can miss the pick that follows.
+- **Delay:** on the hardware it was developed on, a pick reached the C64's audio out in about
+  27 ms (median), and about 40–50 ms on the low strings.
+- **What it follows:**
+  - A new pick always plays the note you picked.
+  - Between picks, SIDstring follows bends, slides and hammer-ons.
+  - If an overtone takes over a ringing string, the C64 keeps playing the original note.
+
+### Match the SIDs
+
+No two 6581 chips sound exactly alike, and their filters differ most. On the development C64U,
+one chip was 4–6 dB quieter than the other with the same filter settings. Notes go to the two
+SIDs in turn, so repeated notes went loud, quiet, loud.
+
+**Match the SIDs** (on the Setup page) fixes this:
+
+- It plays a few held notes of each sound on each chip and measures them from the C64U's audio
+  stream. If the stream is off, it turns it on for the match.
+- It then sets each chip's volume for each sound, so that a note sounds the same on either chip.
+- When it's done, the line next to the button says what it changed. Hover over the line to see
+  every sound.
+
+How it decides:
+
+- It turns SID 2 up or down to match SID 1, so each sound stays as loud as it is in Mono. SID 1
+  only comes down when SID 2 is already at full volume and still quieter.
+- It keeps the result for each C64U, along with the chips that C64U reported. SIDstring doesn't
+  use a match made for different chips, or for a sound that has changed since.
+- SIDstring can't tell when one chip is swapped for another of the same type, so **press the
+  button again after changing a chip**.
+- Mono plays on SID 1 only, so the match doesn't affect it.
+
+### What SIDstring changes on your C64U
+
+SIDstring changes two kinds of C64U setting:
+
+- **With C64 audio set to Mono:** the Audio Mixer's SID pans go to Center.
+- **With Voices set to 24 or 30** (Setup, More settings): the SID Addressing settings, which
+  split the UltiSIDs into 8 SIDs.
+
+These changes last only while SIDstring is connected, and are never saved to the C64U's flash.
+SIDstring puts the settings back when it disconnects or quits. If it was killed instead, it puts
+them back the next time it connects. It never changes the mixer's volumes.
+
+## Build
 
 ```sh
-git clone --recursive <this repo>
-python3.12 -m venv .venv && .venv/bin/pip install numpy scipy requests
-.venv/bin/python probes/pitch_probe.py            # synthetic plucks, or a DI WAV
-.venv/bin/python probes/sustain_probe.py          # hardware: SID sustain behaviour
-.venv/bin/python probes/stream_probe.py           # hardware: DMA sample-stream timing
-```
-
-## Build (plugin + standalone app)
-
-```sh
-cmake --preset release && cmake --build --preset release   # also installs the AU/VST3 in ~/Library
+git clone --recurse-submodules https://github.com/dantaipan/sidstring.git
+cd sidstring
+cmake --preset release && cmake --build --preset release   # also copies the AU / VST3 to ~/Library/Audio/Plug-Ins
 ctest --preset release
 open build/release/plugin/SidString_artefacts/Release/Standalone/SIDstring.app
 ```
+
+You need CMake 3.22 or later and Xcode's command-line tools. `cmake --preset debug` builds
+without copying the plugins. SIDstring keeps its settings, its restore file and the SID match in
+`~/Library/Application Support/SIDstring.*`.
+
+The standalone app asks for microphone access, because macOS treats the audio interface's input
+as a microphone. In a DAW, put SIDstring on the track the guitar is recorded on, with input
+monitoring on. A buffer of 64–128 samples keeps the C64 tight.
+
+## Layout
+
+| Folder | What's in it |
+|---|---|
+| `dsp/` | The pitch tracker (pick detection, McLeod pitch, the hum filter) and the guitar voicer. Plain C++ without JUCE, with its own tests |
+| `appkit/` | The C64U side: the connection (DMA or HTTP, with reconnect), the audio stream, the sounds and their software decay, Match the SIDs, the mixer pans and the UI kit. Some files began as copies of SIDwire's plugin |
+| `plugin/` | The JUCE processor and editor, the standalone app, and the tests in `plugin/tests` (Catch2, run against SIDwire's fake C64U) |
+| `probes/` | Python probes and a session recorder for measuring against the real C64U |
+| `external/sidwire` | SIDwire as a submodule, used read-only for its `cpp/core` engine |
+| `external/JUCE` | JUCE 9.0.4 |
+
+## Measuring on the hardware
+
+The probes need Python 3.12 and the C64U's address:
+
+```sh
+python3.12 -m venv .venv && .venv/bin/pip install numpy scipy requests sounddevice
+printf '[device]\nhost = "192.168.x.x"\n' > config.local.toml
+```
+
+- **`probes/session.py`:**
+  - `record` records a live session while you play, with the guitar on input 1 and the C64U's
+    audio out on input 2. It only listens, so it can run next to SIDstring.
+  - `analyse` then reports on each pick: how late the C64 played it, whether the note was right,
+    which picks were missed, and the levels and fades.
+- **`link_analog.py`, `e2e_analog.py` and `monitor_probe.py`:** measure the delay from a note,
+  or a pick in a WAV file, to the C64U's audio out and its network stream.
+- **`pitch_probe.py` and `di_report.py`:** run the pitch tracker on synthetic plucks or a DI
+  recording.
+- **`sustain_probe.py` and `stream_probe.py`:** early tests for Spectral SID and Digi.
+
+The probes that talk to the C64U refuse to run while SIDstring or SIDwire is connected to it.
+
+The test binary also has hidden hardware tests: run `sidstring-tests "[.hardware]"` with
+`SIDSTRING_HW_HOST` set to the C64U's address. One of them runs Match the SIDs, and keeps its
+result in its own file rather than SIDstring's.
