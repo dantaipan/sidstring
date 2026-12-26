@@ -202,6 +202,21 @@ int gatedVoices (FakeC64U& f)
     return n;
 }
 bool playing (FakeC64U& f, double midi) { return gatedVoices (f) == 1 && std::abs (playingPitch (f) - midi) < 0.1; }
+/// The note sounds on `voices` gated voices, one of them at its pitch (Fifths: the root and a fifth).
+bool sounding (FakeC64U& f, double midi, int voices)
+{
+    if (gatedVoices (f) != voices)
+        return false;
+    for (int sid : { 0xD400, 0xD420 })
+        for (int v = 0; v < 3; ++v)
+        {
+            const int base = sid + 7 * v;
+            const int reg = f.at (base) | (f.at (base + 1) << 8);
+            if ((f.at (base + 4) & 1) && reg > 0 && std::abs (69.0 + 12.0 * std::log2 (reg * 985248.0 / 16777216.0 / 440.0) - midi) < 0.1)
+                return true;
+        }
+    return false;
+}
 
 /// Run part of a signal through the processor in 256-sample blocks (faster than real time: the
 /// link thread catches up while the test waits for the SID).
@@ -292,8 +307,8 @@ TEST_CASE ("sounds: a fully open filter is skipped, at a lower volume; Mono play
     const std::vector<int> want { 4, 15, 5, 5, 15, 15, 12 };
     for (size_t s = 0; s < want.size(); ++s)
         CHECK (sounds::presets()[s].volume == want[s]);
-    CHECK (sounds::monoOnOneSid (0));            // Mono: every sound on the first SID
-    for (int m : { 1, 2, 3 })                    // Octaves, Fifths, Unison: both SIDs
+    CHECK (sounds::monoOnOneSid (0));            // Mono: every sound on one SID, also with Play on Both
+    for (int m : { 1, 2, 3 })                    // Octaves, Fifths, Unison: both SIDs with Play on Both
         CHECK_FALSE (sounds::monoOnOneSid (m));
 }
 
@@ -333,6 +348,92 @@ TEST_CASE ("guitar synth: Mono plays every pick on the first SID, a rested voice
         CHECK ((r.fake.at (0xD417) & 0x07) == 0);   // Square Lead doesn't
         CHECK ((r.fake.at (0xD418) & 0x0F) == 4);   // and runs at volume 4
     }
+}
+
+TEST_CASE ("guitar synth: Play on: one SID, either one, or each pick on the next; a switch ends the note where it began", "[synth]")
+{
+    const int playOn = GENERATE (0, 1, 2);   // SID 1, SID 2, Both
+    const int mode = GENERATE (0, 2);        // Mono, Fifths
+    INFO ("play on " << playOn << ", voices " << mode);
+    Rig r;
+    const double sr = 48000;
+    auto set = [&] (const char* id, int v) {
+        r.proc.apvts.getParameter (id)->setValueNotifyingHost (r.proc.apvts.getParameterRange (id).convertTo0to1 ((float) v));
+    };
+    set ("voices", mode);
+    set ("playon", playOn);
+    r.proc.prepareToPlay (sr, 256);
+    const std::vector<int> notes { 45, 47, 45, 52 };
+    auto take = sstr::test::synthTake (notes, sr, 0.5, 11);
+    std::set<int> sids;
+    size_t at = 0;
+    for (size_t k = 0; k < notes.size(); ++k)
+    {
+        const size_t check = (size_t) take.truth[k].first + (size_t) (0.2 * sr);
+        feed (r.proc, take.signal, at, check);
+        at = check - (check - at) % 256;
+        const int voices = mode == 2 ? 2 : 1;
+        REQUIRE (waitFor ([&] { return sounding (r.fake, notes[k], voices); }));
+        int gated = 0;
+        for (int sid : { 0xD400, 0xD420 })
+            for (int v = 0; v < 3; ++v)
+                if (r.fake.at (sid + 7 * v + 4) & 1)
+                {
+                    sids.insert (sid);
+                    ++gated;
+                }
+        CHECK (gated == voices);   // Fifths: two voices of one SID
+        pump (150);
+    }
+    const bool both = playOn == 2 && mode != 0;   // Mono stays on one SID with Both
+    if (both)
+        CHECK (sids == std::set<int> { 0xD400, 0xD420 });
+    else
+        CHECK (sids == std::set<int> { playOn == 1 ? 0xD420 : 0xD400 });
+
+    // switched while a note sounds: it ends on its SID, the next pick plays on the new one
+    if (playOn == 0)
+    {
+        auto gatedOn = [&] (int sid) {
+            for (int v = 0; v < 3; ++v)
+                if (r.fake.at (sid + 7 * v + 4) & 1)
+                    return true;
+            return false;
+        };
+        REQUIRE (gatedOn (0xD400));
+        set ("playon", 1);
+        feed (r.proc, take.signal, at, at + 2560);
+        CHECK (waitFor ([&] { return ! gatedOn (0xD400); }));
+        auto again = sstr::test::synthTake ({ 50 }, sr, 0.5, 12);
+        size_t a2 = 0;
+        const size_t check = (size_t) again.truth[0].first + (size_t) (0.2 * sr);
+        feed (r.proc, again.signal, a2, check);
+        REQUIRE (waitFor ([&] { return sounding (r.fake, 50, mode == 2 ? 2 : 1); }));
+        CHECK (gatedOn (0xD420));
+        CHECK_FALSE (gatedOn (0xD400));
+    }
+}
+
+TEST_CASE ("Play on matters only for real chips: the status says when SID 1 or 2 is one", "[link]")
+{
+    {
+        Rig r;   // the fake's sockets at $D400 and $D420
+        CHECK (waitFor ([&] { return r.proc.link().status().realChips; }));
+    }
+    FakeC64U fake;
+    fake.configs["SID%20Addressing"] = "{ \"SID Addressing\" : { \"SID Socket 1 Address\" : \"Unmapped\", "
+                                       "\"SID Socket 2 Address\" : \"Unmapped\", \"UltiSID 1 Address\" : \"$D400\", "
+                                       "\"UltiSID 2 Address\" : \"$D420\", \"UltiSID Range Split\" : \"Off\" }, \"errors\" : [  ] }";
+    SidStringProcessor proc;
+    LinkSettings s;
+    s.host = "127.0.0.1:" + juce::String (fake.port);
+    s.transport = "http";
+    proc.link().setSettings (s);
+    REQUIRE (waitFor ([&] { return proc.link().status().state == LinkStatus::State::connected; }));
+    pump (200);
+    INFO (proc.link().status().sids);
+    CHECK (proc.link().status().sids.contains ("UltiSID"));
+    CHECK_FALSE (proc.link().status().realChips);
 }
 
 TEST_CASE ("guitar synth: a bend on the string bends the SID; turning it off ends the note", "[synth]")
@@ -885,18 +986,6 @@ TEST_CASE ("the editor opens (and renders SIDSTRING_SNAPSHOT pages)", "[editor]"
 
 namespace {
 
-// Two chips as levels: socket 1 at gain g1, socket 2 at g2, a volume step not linear (v^1.4)
-struct ChipModel
-{
-    double g1 = 1.0, g2 = 1.0;
-    int calls = 0;
-    double operator() (int socket, int volume)
-    {
-        ++calls;
-        return 20.0 * std::log10 ((socket == 1 ? g1 : g2) * std::pow (volume / 15.0, 1.4));
-    }
-};
-
 msid::Preset presetAt (int volume, const char* name = "Test")
 {
     msid::Preset p;
@@ -911,59 +1000,89 @@ msid::Preset presetAt (int volume, const char* name = "Test")
 
 } // namespace
 
-TEST_CASE ("match the SIDs: SID 2 comes to SID 1, and SID 1 down only when SID 2 can't", "[match]")
+TEST_CASE ("match the SIDs: every sound down to the quietest that holds, alike on both SIDs", "[match]")
 {
-    SECTION ("even chips: nothing changes, two measurements")
+    // four sounds as levels on two chips: socket gains, what a pick's envelope takes off, and
+    // whether the sound holds; the volume step isn't linear (v^1.4)
+    struct Model
     {
-        ChipModel m { 1.0, 1.02 };
-        auto s = sidmatch::matchSound (presetAt (15), std::ref (m));
-        REQUIRE (s);
-        CHECK (s->volume[0] == 15);
-        CHECK (s->volume[1] == 15);
-        CHECK (m.calls == 2);
-    }
-    SECTION ("SID 1 quieter, SID 2 has room down: SID 2 down, SID 1 stays (Mono's level)")
+        double g[4][2] { { 2.0, 2.0 }, { 1.0, 0.6 }, { 1.4, 2.0 }, { 0.8, 0.5 } };
+        int calls = 0;
+        double operator() (int sound, int socket, int volume)
+        {
+            ++calls;
+            return 20.0 * std::log10 (g[sound][socket - 1] * std::pow (volume / 15.0, 1.4));
+        }
+    } m;
+    std::vector<msid::Preset> presets { presetAt (5, "Lead"), presetAt (15, "Bass"), presetAt (12, "Organ"), presetAt (15, "Pluck") };
+    std::vector<sidmatch::SoundInfo> info { { 0.0, true }, { -1.0, true }, { 0.0, true }, { -6.0, false } };
+    std::vector<std::pair<int, bool>> seen;
+    auto r = sidmatch::levelSounds (presets, info, std::ref (m), [&] (int k, bool lev) { seen.emplace_back (k, lev); });
+    REQUIRE (r);
+    REQUIRE (r->size() == 4);
+    auto& lead = (*r)[0];
+    auto& bass = (*r)[1];
+    auto& organ = (*r)[2];
+    auto& pluck = (*r)[3];
+    // Bass on its quieter SID at 15 is the quietest that holds: the others come down to it
+    CHECK (bass.volume[1] == 15);
+    CHECK (bass.volume[0] < 15);
+    CHECK_THAT (bass.before, WithinAbs (20 * std::log10 (1.0 / 0.6), 0.01));
+    for (auto* s : { &lead, &bass, &organ })
     {
-        ChipModel m { 0.7, 1.0 };
-        auto s = sidmatch::matchSound (presetAt (12), std::ref (m));
-        REQUIRE (s);
-        CHECK (s->volume[0] == 12);
-        CHECK (s->volume[1] < 12);
-        CHECK_THAT (s->before, WithinAbs (20 * std::log10 (0.7), 0.01));
-        CHECK (std::abs (s->after) < 0.6);
+        INFO (s->name << ": volumes " << s->volume[0] << " / " << s->volume[1] << ", level " << s->level << ", after " << s->after);
+        CHECK (std::abs (s->level) < 1.5);
+        CHECK (std::abs (s->after) < 1.0);
+        CHECK (s->settings == sidmatch::settingsOf (presets[(size_t) (s - &(*r)[0])]));
     }
-    SECTION ("SID 2 quieter with room up: SID 2 up")
+    CHECK (lead.volume[0] < 8);
+    CHECK (organ.volume[1] < organ.volume[0]);   // Organ's SID 2 is the louder
+    // Pluck dies away and can't reach them: it doesn't hold them down, and is alike on both SIDs
+    INFO ("Pluck: volumes " << pluck.volume[0] << " / " << pluck.volume[1] << ", level " << pluck.level);
+    CHECK (pluck.level < -1.0);
+    CHECK (pluck.volume[1] == 15);
+    CHECK (std::abs (pluck.after) < 1.5);
+    // each sound at 15 first, then each one's volumes
+    REQUIRE (seen.size() == 8);
+    CHECK (seen[0] == std::pair<int, bool> { 0, false });
+    CHECK (seen[4] == std::pair<int, bool> { 0, true });
+    CHECK (m.calls < 30);
+
+    SECTION ("two SIDs that would round apart come together, the level second")
     {
-        ChipModel m { 1.0, 0.8 };
-        auto s = sidmatch::matchSound (presetAt (5), std::ref (m));
-        REQUIRE (s);
-        CHECK (s->volume[0] == 5);
-        CHECK (s->volume[1] > 5);
-        CHECK (std::abs (s->after) < 0.6);
+        // coarse steps (v^3 near the bottom): each socket's closest alone can sit a step apart
+        struct Coarse
+        {
+            double operator() (int sound, int socket, int volume) const
+            {
+                const double g = sound == 0 ? (socket == 1 ? 2.2 : 2.6) : (socket == 1 ? 1.0 : 0.5);
+                return 20.0 * std::log10 (g * std::pow (volume / 15.0, 3.0));
+            }
+        };
+        std::vector<msid::Preset> two { presetAt (4, "Lead"), presetAt (15, "Bass") };
+        std::vector<sidmatch::SoundInfo> both { { 0.0, true }, { 0.0, true } };
+        auto c = sidmatch::levelSounds (two, both, Coarse {});
+        REQUIRE (c);
+        INFO ("Lead: volumes " << (*c)[0].volume[0] << " / " << (*c)[0].volume[1] << ", level " << (*c)[0].level
+                               << ", after " << (*c)[0].after);
+        CHECK (std::abs ((*c)[0].after) < 1.5);
     }
-    SECTION ("SID 2 quieter at 15 already: SID 1 comes down to it")
-    {
-        ChipModel m { 1.0, 0.6 };
-        auto s = sidmatch::matchSound (presetAt (15), std::ref (m));
-        REQUIRE (s);
-        CHECK (s->volume[1] == 15);
-        CHECK (s->volume[0] < 15);
-        CHECK (std::abs (s->after) < 0.6);
-    }
+
     SECTION ("a measurement that stops (NaN) gives nothing")
     {
         int n = 0;
-        auto s = sidmatch::matchSound (presetAt (15), [&] (int, int) { return ++n > 3 ? std::nan ("") : (n == 1 ? 0.0 : -4.0); });
-        CHECK (! s);
+        auto stopped = sidmatch::levelSounds (presets, info, [&] (int, int, int) { return ++n > 5 ? std::nan ("") : -3.0 * n; });
+        CHECK (! stopped);
     }
 }
 
-TEST_CASE ("match the SIDs: used only for the same chips and sound, never in Mono; kept per C64U", "[match]")
+TEST_CASE ("match the SIDs: used only for the same chips and sound, Mono on SID 1's; kept per C64U", "[match]")
 {
     std::vector<msid::Preset> presets { presetAt (15, "A"), presetAt (12, "B") };
     sidmatch::Result r;
     r.chips = "socket 1 (6581), socket 2 (6581)";
     r.when = juce::Time::getCurrentTime();
+    r.levelled = true;
     sidmatch::Sound a;
     a.name = "A";
     a.settings = sidmatch::settingsOf (presets[0]);
@@ -971,11 +1090,17 @@ TEST_CASE ("match the SIDs: used only for the same chips and sound, never in Mon
     a.volume[1] = 15;
     a.before = 4.4;
     a.after = 0.1;
+    a.level = -0.2;
     r.sounds.push_back (a);
     const auto chips = r.chips;
     CHECK (sidmatch::volumeFor (r, chips, presets, 0, 1, 2) == 9);    // Fifths, socket 1
     CHECK (sidmatch::volumeFor (r, chips, presets, 0, 2, 2) == 15);
-    CHECK (sidmatch::volumeFor (r, chips, presets, 0, 1, 0) == 15);   // Mono: its own
+    CHECK (sidmatch::volumeFor (r, chips, presets, 0, 1, 0) == 9);    // Mono: SID 1's
+    auto older = r;
+    older.levelled = false;   // a match from before the sounds were evened out
+    CHECK (sidmatch::volumeFor (older, chips, presets, 0, 1, 2) == 9);
+    CHECK (sidmatch::volumeFor (older, chips, presets, 0, 1, 0) == 15);   // not in Mono: its own
+    CHECK_THAT (sidmatch::summary (older, chips, presets).toStdString(), ContainsSubstring ("even out the sounds"));
     CHECK (sidmatch::volumeFor (r, chips, presets, 0, 0, 2) == 15);   // not a socket's chip
     CHECK (sidmatch::volumeFor (r, "socket 1 (8580), socket 2 (6581)", presets, 0, 1, 2) == 15);
     CHECK (sidmatch::volumeFor (r, chips, presets, 1, 1, 2) == 12);   // never matched
@@ -992,6 +1117,8 @@ TEST_CASE ("match the SIDs: used only for the same chips and sound, never in Mon
     CHECK (back.chips == chips);
     CHECK (back.sounds[0].volume[0] == 9);
     CHECK (back.sounds[0].settings == a.settings);
+    CHECK (back.levelled);
+    CHECK_THAT (back.sounds[0].level, WithinAbs (-0.2, 0.001));
     CHECK (sidmatch::volumeFor (back, chips, presets, 0, 1, 1) == 9);
     CHECK (sidmatch::load ("nobody").empty());
     sidmatch::fileOverride().deleteFile();
@@ -1015,7 +1142,7 @@ TEST_CASE ("match the SIDs: the level leaves out the DC", "[match]")
 // The whole match against the fake C64U, with a fake audio stream: each SID's level from its
 // registers (volume, gates, filter routing), socket 2's filter 4.4 dB quieter, plus DC that
 // moves with the volume, as a 6581's does.
-TEST_CASE ("match the SIDs: against the fake C64U and its stream, then played in Fifths but not Mono", "[match]")
+TEST_CASE ("match the SIDs: against the fake C64U and its stream, then played in Fifths and Mono", "[match]")
 {
     FakeC64U fake;
     SidStringProcessor proc;
@@ -1087,29 +1214,33 @@ TEST_CASE ("match the SIDs: against the fake C64U and its stream, then played in
     auto r = sidmatch::load (s.host);
     const auto& presets = sounds::presets();
     REQUIRE (r.sounds.size() == presets.size());
+    CHECK (r.levelled);
+    // the fake's chips: SID 2 0.6 x through the filter, every sound alike otherwise, so the
+    // quietest that holds is a filtered one (Synth Bass: the lowest sustain) on SID 2 at 15
+    CHECK (r.sounds[4].volume[1] == 15);
     for (size_t k = 0; k < presets.size(); ++k)
     {
-        INFO (r.sounds[k].name);
-        const int own = presets[k].volume.value_or (15);
-        CHECK (std::abs (r.sounds[k].after) < 1.0);
-        if (sounds::usesFilter ((int) k))
-        {
-            CHECK_THAT (r.sounds[k].before, WithinAbs (4.4, 0.3));
-            CHECK (r.sounds[k].volume[0] == 9);   // 0.6 x 15
-            CHECK (r.sounds[k].volume[1] == 15);
-        }
+        const auto& got = r.sounds[k];
+        INFO (got.name << ": volumes " << got.volume[0] << " / " << got.volume[1] << ", level " << got.level << ", after " << got.after);
+        CHECK (std::abs (got.after) < 1.5);
+        if (sounds::holds ((int) k))
+            CHECK (std::abs (got.level) < 1.0);
         else
-        {
-            CHECK (r.sounds[k].volume[0] == own);
-            CHECK (r.sounds[k].volume[1] == own);
-        }
+            CHECK (got.level < 0.5);
+        if (sounds::usesFilter ((int) k))
+            CHECK_THAT (got.before, WithinAbs (4.4, 0.3));
+        else
+            CHECK (std::abs (got.before) < 0.3);
     }
 
-    // Fuzz Saw in Fifths: socket 1 at the match's volume; in Mono both at the sound's own
+    // Fuzz Saw in Fifths, and in Mono: each socket at the match's volume
+    const int v1 = r.sounds[1].volume[0], v2 = r.sounds[1].volume[1];
     proc.link().setSynth (1, 2, 0);
-    CHECK (waitFor ([&] { return (fake.at (0xD418) & 0x0F) == 9 && (fake.at (0xD438) & 0x0F) == 15; }));
+    CHECK (waitFor ([&] { return (fake.at (0xD418) & 0x0F) == v1 && (fake.at (0xD438) & 0x0F) == v2; }));
+    proc.link().setSynth (0, 0, 0);
+    CHECK (waitFor ([&] { return (fake.at (0xD418) & 0x0F) == r.sounds[0].volume[0]; }));
     proc.link().setSynth (1, 0, 0);
-    CHECK (waitFor ([&] { return (fake.at (0xD418) & 0x0F) == 15 && (fake.at (0xD438) & 0x0F) == 15; }));
+    CHECK (waitFor ([&] { return (fake.at (0xD418) & 0x0F) == v1; }));
     sidmatch::fileOverride().deleteFile();
 }
 
@@ -1317,6 +1448,11 @@ TEST_CASE ("hardware: fixed notes without the tracker", "[.hardware]")
         SKIP ("set SIDSTRING_HW_HOST and SIDSTRING_HW_OUT");
     juce::StringArray noteList;
     noteList.addTokens (env ("SIDSTRING_HW_NOTES").isEmpty() ? "40,45,50,55,59,64,69,76" : env ("SIDSTRING_HW_NOTES"), ",", {});
+    // SIDSTRING_HW_MATCH=file: Match the SIDs' volumes from that file (a copy of the user's
+    // SIDstring.sid-match; this test only reads it), as SIDstring plays them. Otherwise the tests' own
+    // file, empty: each sound at its own volume on both SIDs.
+    if (auto m = env ("SIDSTRING_HW_MATCH"); m.isNotEmpty())
+        sidmatch::fileOverride() = juce::File (m);
     SidStringProcessor p;
     p.apvts.getParameter ("dry")->setValueNotifyingHost (0.0f);
     p.apvts.getParameter ("synth")->setValueNotifyingHost (0.0f);   // nothing from the (silent) input

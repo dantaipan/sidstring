@@ -140,8 +140,8 @@ void C64Link::applySynth()
 
 void C64Link::matchSockets()
 {
-    // the two 6581s sound different: with both playing, each socket at its volume from Match the
-    // SIDs (sidmatch::volumeFor); in Mono every note is on the first SID, at the sound's own volume
+    // the two 6581s sound different, and so do the sounds: each socket at its volume from Match the
+    // SIDs (sidmatch::volumeFor), Mono too (it plays on the first SID)
     if (appliedSound < 0 || appliedMode < 0)
         return;
     for (auto* part : engine->patchParts())
@@ -284,11 +284,20 @@ void C64Link::runMatch()
         finish (false);
         return;
     }
-    const double floorDb = sidmatch::levelDb (quiet0, audio.energy());
+    const double floorDb = sidmatch::loudnessDb (quiet0, audio.energy());
 
-    // a sound's level on one socket: A2 and A3 held at the chip's sustain, 0.2 s of each measured
-    // after 0.15 s (the stream's delay and the attack), as power
-    auto measure = [&] (int socket, int volume) -> double {
+    // a sound's loudness on one socket: A2 and A3 held at the chip's sustain, 0.2 s of each
+    // measured after 0.15 s (the stream's delay and the attack), as power
+    int selected = -1;
+    auto measure = [&] (int sound, int socket, int volume) -> double {
+        if (sound != selected)
+        {
+            for (auto* p : engine->patchParts())
+                engine->selectPreset (*p, sound);
+            selected = sound;
+            if (! matchPause (0.1))
+                return std::nan ("");
+        }
         Part& p = *part[socket - 1];
         if (p.patch.volume != volume)
         {
@@ -316,7 +325,7 @@ void C64Link::runMatch()
                 problem = "The C64U's audio stream stopped during the match. Not matched.";
                 return std::nan ("");
             }
-            const double l = sidmatch::levelDb (e0, e1);
+            const double l = sidmatch::loudnessDb (e0, e1);
             if (l < floorDb + 15.0)
             {
                 problem = "SID " + juce::String (socket) + " was too quiet to measure (" + juce::String (l - floorDb, 1)
@@ -329,28 +338,24 @@ void C64Link::runMatch()
         return 10.0 * std::log10 (power / n);
     };
 
+    std::vector<sidmatch::SoundInfo> info;
+    for (int k = 0; k < total; ++k)
+        info.push_back ({ sounds::pickDb (k), sounds::holds (k) });
+    auto progress = [&] (int k, bool levelling) {
+        setMatch (true, false, juce::String ("Matching the SIDs: ") + (levelling ? "evening out " : "measuring ")
+                                   + juce::String (presets[(size_t) k].name.value_or ("")) + " (" + juce::String (k + 1)
+                                   + " of " + juce::String (total) + ")...");
+    };
+    auto levelled = sidmatch::levelSounds (presets, info, measure, progress);
+    if (! levelled)
+    {
+        finish (false);
+        return;
+    }
     sidmatch::Result result;
     result.chips = sidChips;
-    for (int k = 0; k < total; ++k)
-    {
-        const auto& preset = presets[(size_t) k];
-        setMatch (true, false, "Matching the SIDs: " + juce::String (preset.name.value_or ("")) + " ("
-                                   + juce::String (k + 1) + " of " + juce::String (total) + ")...");
-        for (auto* p : engine->patchParts())
-            engine->selectPreset (*p, k);
-        if (! matchPause (0.1))
-        {
-            finish (false);
-            return;
-        }
-        auto s = sidmatch::matchSound (preset, measure);
-        if (! s)
-        {
-            finish (false);
-            return;
-        }
-        result.sounds.push_back (*s);
-    }
+    result.levelled = true;
+    result.sounds = *levelled;
     result.when = juce::Time::getCurrentTime();
     matchResult = result;
     sidmatch::save (getSettings().host.trim(), result);
@@ -911,6 +916,8 @@ void C64Link::publishStatus()
     st.errors = flusher->errors;
     st.sids = panInfo.isEmpty() ? sidsInfo : sidsInfo + "\n" + panInfo;
     st.sidsProblem = sidsProblem;
+    st.realChips = std::any_of (sidSockets.begin(), sidSockets.begin() + (std::ptrdiff_t) std::min<size_t> (2, sidSockets.size()),
+                                [] (int socket) { return socket > 0; });
     st.numSids = (int) flusher->states.size();
 }
 

@@ -3,7 +3,10 @@
 #include "Migration.h"
 #include "Sounds.h"
 
+#include <array>
 #include <cmath>
+#include <limits>
+#include <map>
 
 namespace sidmatch {
 
@@ -64,45 +67,123 @@ juce::String db (double v) { return juce::String (std::abs (v), 1) + " dB"; }
 
 } // namespace
 
-std::optional<Sound> matchSound (const msid::Preset& p, const std::function<double (int, int)>& measure)
-{
-    const int own = juce::jlimit (1, 15, p.volume.value_or (15));
-    Sound s;
-    s.name = p.name.value_or ("");
-    s.settings = settingsOf (p);
-    Step a { own, measure (1, own) };
-    if (std::isnan (a.level))
-        return std::nullopt;
-    Step b { own, measure (2, own) };
-    if (std::isnan (b.level))
-        return std::nullopt;
-    s.before = a.level - b.level;
-    s.volume[0] = s.volume[1] = own;
-    s.after = s.before;
-    if (std::abs (s.before) <= kEvenDb)
-        return s;
+namespace {
 
-    // SID 2 to SID 1 (Mono's level); SID 1 down only if SID 2 can't come up far enough
-    auto b2 = stepTo (2, b, b.level > a.level ? -1 : +1, a.level, measure);
-    if (! b2)
+// The volume (1-15) whose level on `socket` comes closest to `target`, from its level at 15.
+std::optional<Step> closest (int socket, Step at15, double target, const std::function<double (int, int)>& measure)
+{
+    if (at15.level <= target + kEvenDb)
+        return at15;   // as loud as it goes there
+    // a first guess as if the register were linear (filtered sounds fall less), then step
+    const int guess = juce::jlimit (1, 14, (int) std::lround (15.0 * std::pow (10.0, (target - at15.level) / 20.0)));
+    const double l = measure (socket, guess);
+    if (std::isnan (l))
         return std::nullopt;
-    b = *b2;
-    if (b.level < a.level - kEvenDb && b.volume == 15)
+    const Step g { guess, l };
+    if (std::abs (l - target) <= kEvenDb)
+        return g;
+    if (l > target)
+        return stepTo (socket, g, -1, target, measure);
+    return stepTo (socket, g, +1, target, [&] (int s, int v) { return v == 15 ? at15.level : measure (s, v); });
+}
+
+} // namespace
+
+std::optional<std::vector<Sound>> levelSounds (const std::vector<msid::Preset>& presets, const std::vector<SoundInfo>& info,
+                                               const std::function<double (int, int, int)>& measure,
+                                               const std::function<void (int, bool)>& progress)
+{
+    const size_t n = presets.size();
+    if (info.size() != n || n == 0)
+        return std::nullopt;
+    // each sound at 15 on both: the most it can give, on its quieter SID
+    std::vector<std::array<Step, 2>> full (n);
+    double target = std::numeric_limits<double>::infinity(), anyTarget = target;
+    for (size_t k = 0; k < n; ++k)
     {
-        auto a2 = stepTo (1, a, -1, b.level, measure);
-        if (! a2)
-            return std::nullopt;
-        a = *a2;
+        if (progress)
+            progress ((int) k, false);
+        for (int i = 0; i < 2; ++i)
+        {
+            const double l = measure ((int) k, i + 1, 15);
+            if (std::isnan (l))
+                return std::nullopt;
+            full[k][(size_t) i] = { 15, l };
+        }
+        const double most = std::min (full[k][0].level, full[k][1].level) + info[k].pickDb;
+        anyTarget = std::min (anyTarget, most);
+        if (info[k].holds)
+            target = std::min (target, most);
     }
-    s.volume[0] = a.volume;
-    s.volume[1] = b.volume;
-    // the two again, side by side: the result as it plays
-    const double l1 = measure (1, a.volume);
-    const double l2 = std::isnan (l1) ? l1 : measure (2, b.volume);
-    if (std::isnan (l2))
-        return std::nullopt;
-    s.after = l1 - l2;
-    return s;
+    if (! std::isfinite (target))
+        target = anyTarget;   // no sound holds: the quietest of them all
+
+    // then each socket's volume closest to the target
+    std::vector<Sound> out;
+    for (size_t k = 0; k < n; ++k)
+    {
+        if (progress)
+            progress ((int) k, true);
+        Sound s;
+        s.name = presets[k].name.value_or ("");
+        s.settings = settingsOf (presets[k]);
+        std::map<std::pair<int, int>, double> known;   // (socket, volume): measured for this sound
+        known[{ 1, 15 }] = full[k][0].level;
+        known[{ 2, 15 }] = full[k][1].level;
+        auto m = [&] (int socket, int v) {
+            auto it = known.find ({ socket, v });
+            return it != known.end() ? it->second : (known[{ socket, v }] = measure ((int) k, socket, v));
+        };
+        // a sound that can't reach the target (Pluck) at least sounds alike on both SIDs
+        const double aim = std::min (target - info[k].pickDb, std::min (full[k][0].level, full[k][1].level));
+        Step got[2];
+        for (int i = 0; i < 2; ++i)
+        {
+            auto st = closest (i + 1, full[k][(size_t) i], aim, m);
+            if (! st)
+                return std::nullopt;
+            got[i] = *st;
+        }
+        // each socket's closest can round opposite ways (a step is up to 3.5 dB at low volumes):
+        // then a step on one side, if the two come closer. Alike SIDs first (alternate notes go
+        // loud, quiet, loud), the others' level second.
+        if (std::abs (got[0].level - got[1].level) > kEvenDb)
+        {
+            auto score = [&] (const Step& a, const Step& b) {
+                return 2.0 * std::abs (a.level - b.level) + std::abs (0.5 * (a.level + b.level) + info[k].pickDb - target);
+            };
+            const int loud = got[0].level > got[1].level ? 0 : 1, quiet = 1 - loud;
+            Step best[2] { got[0], got[1] };
+            double bestScore = score (got[0], got[1]);
+            auto tryStep = [&] (int i, int v) -> bool {
+                if (v < 1 || v > 15)
+                    return true;
+                const double l = m (i + 1, v);
+                if (std::isnan (l))
+                    return false;
+                Step c[2] { got[0], got[1] };
+                c[i] = { v, l };
+                if (score (c[0], c[1]) < bestScore)
+                {
+                    bestScore = score (c[0], c[1]);
+                    best[0] = c[0];
+                    best[1] = c[1];
+                }
+                return true;
+            };
+            if (! tryStep (loud, got[loud].volume - 1) || ! tryStep (quiet, got[quiet].volume + 1))
+                return std::nullopt;
+            got[0] = best[0];
+            got[1] = best[1];
+        }
+        s.volume[0] = got[0].volume;
+        s.volume[1] = got[1].volume;
+        s.before = full[k][0].level - full[k][1].level;
+        s.after = got[0].level - got[1].level;
+        s.level = 0.5 * (got[0].level + got[1].level) + info[k].pickDb - target;
+        out.push_back (s);
+    }
+    return out;
 }
 
 int volumeFor (const Result& r, const juce::String& chips, const std::vector<msid::Preset>& presets, int sound,
@@ -112,8 +193,10 @@ int volumeFor (const Result& r, const juce::String& chips, const std::vector<msi
         return 15;
     const auto& p = presets[(size_t) sound];
     const int own = p.volume.value_or (15);
-    if (sounds::monoOnOneSid (voiceMode) || socket < 1 || socket > 2 || r.empty() || r.chips != chips)
+    if (socket < 1 || socket > 2 || r.empty() || r.chips != chips)
         return own;
+    if (! r.levelled && sounds::monoOnOneSid (voiceMode))
+        return own;   // a match of the two SIDs only, which could turn SID 1 down for Mono
     const Sound* s = find (r, p);
     return s != nullptr ? s->volume[socket - 1] : own;
 }
@@ -121,11 +204,14 @@ int volumeFor (const Result& r, const juce::String& chips, const std::vector<msi
 juce::String summary (const Result& r, const juce::String& chips, const std::vector<msid::Preset>& presets)
 {
     if (r.empty())
-        return "Not matched yet: a note can sound louder on one SID than on the other.";
+        return "Not matched yet: some sounds are louder than others, and a note can sound louder on one SID "
+               "than on the other.";
     if (r.chips != chips)
         return "Matched for other chips (" + r.chips + "): match them again.";
-    juce::StringArray changed, stale;
-    double worstBefore = 0, worstAfter = 0;
+    auto t = "Matched " + r.when.formatted ("%e %b, %H:%M").trim() + ". ";
+    juce::StringArray stale, under;
+    double lo = 0, hi = 0, pair = 0;
+    bool any = false;
     for (auto& p : presets)
     {
         const Sound* s = find (r, p);
@@ -134,19 +220,24 @@ juce::String summary (const Result& r, const juce::String& chips, const std::vec
             stale.add (p.name.value_or (""));
             continue;
         }
-        worstAfter = std::max (worstAfter, std::abs (s->after));
-        if (s->volume[0] != p.volume.value_or (15) || s->volume[1] != p.volume.value_or (15))
+        pair = std::max (pair, std::abs (s->after));
+        if (s->level < -1.0)
         {
-            changed.add (s->name);
-            worstBefore = std::max (worstBefore, std::abs (s->before));
+            under.add (s->name + " " + db (s->level));
+            continue;
         }
+        lo = any ? std::min (lo, s->level) : s->level;
+        hi = any ? std::max (hi, s->level) : s->level;
+        any = true;
     }
-    auto t = "Matched " + r.when.formatted ("%e %b, %H:%M").trim() + ". ";
-    if (changed.isEmpty())
-        t << "The SIDs already sounded alike (within " << db (worstAfter) << ").";
-    else
-        t << changed.joinIntoString (", ") << ": " << db (worstBefore) << " apart before, within "
-          << db (worstAfter) << " now.";
+    if (! r.levelled)
+        t << "The two SIDs within " << db (pair) << "; match again to even out the sounds too.";
+    else if (any)
+    {
+        t << "The sounds within " << db (hi - lo) << " of each other, each within " << db (pair) << " on the two SIDs.";
+        if (! under.isEmpty())
+            t << " Quieter, at their SIDs' full volume: " << under.joinIntoString (", ") << ".";
+    }
     if (! stale.isEmpty())
         t << " " << stale.joinIntoString (", ") << (stale.size() == 1 ? " has" : " have")
           << " changed since: match again.";
@@ -157,9 +248,15 @@ juce::String details (const Result& r)
 {
     juce::StringArray lines;
     for (auto& s : r.sounds)
-        lines.add (s.name + ": SID 1 " + (s.before >= 0 ? "louder" : "quieter") + " by " + db (s.before)
-                   + "; volumes " + juce::String (s.volume[0]) + " / " + juce::String (s.volume[1])
-                   + ", now " + db (s.after) + " apart");
+    {
+        auto l = s.name + ": volumes " + juce::String (s.volume[0]) + " / " + juce::String (s.volume[1]);
+        if (r.levelled)
+            l << ", " << (std::abs (s.level) < 0.05 ? juce::String ("as loud as the others")
+                                                    : db (s.level) + (s.level < 0 ? " quieter" : " louder") + " than the others");
+        l << "; SID 1 " << (s.before >= 0 ? "louder" : "quieter") << " by " << db (s.before) << ", now "
+          << db (s.after) << " apart";
+        lines.add (l);
+    }
     return lines.joinIntoString ("\n");
 }
 
@@ -174,6 +271,15 @@ double levelDb (const AudioStreamReceiver::Energy& a, const AudioStreamReceiver:
         const double mean = (b.sum[c] - a.sum[c]) / n;
         power += std::max (0.0, (b.sumSq[c] - a.sumSq[c]) / n - mean * mean) / 2.0;
     }
+    return power > 1e-20 ? 10.0 * std::log10 (power) : -200.0;
+}
+
+double loudnessDb (const AudioStreamReceiver::Energy& a, const AudioStreamReceiver::Energy& b)
+{
+    if (b.frames <= a.frames)
+        return -200.0;
+    const double n = (double) (b.frames - a.frames);
+    const double power = std::max (0.0, (b.kSq[0] - a.kSq[0]) + (b.kSq[1] - a.kSq[1])) / (2.0 * n);
     return power > 1e-20 ? 10.0 * std::log10 (power) : -200.0;
 }
 
@@ -218,6 +324,7 @@ Result load (const juce::String& host)
     {
         r.chips = e->getStringAttribute ("chips");
         r.when = juce::Time::fromISO8601 (e->getStringAttribute ("when"));
+        r.levelled = e->getBoolAttribute ("levelled", false);
         for (auto* i : e->getChildWithTagNameIterator ("Sound"))
         {
             Sound s;
@@ -227,6 +334,7 @@ Result load (const juce::String& host)
             s.volume[1] = juce::jlimit (0, 15, i->getIntAttribute ("socket2", 15));
             s.before = i->getDoubleAttribute ("before");
             s.after = i->getDoubleAttribute ("after");
+            s.level = i->getDoubleAttribute ("level");
             r.sounds.push_back (s);
         }
     }
@@ -242,6 +350,8 @@ void save (const juce::String& host, const Result& r)
     e->setAttribute ("host", host);
     e->setAttribute ("chips", r.chips);
     e->setAttribute ("when", r.when.toISO8601 (true));
+    if (r.levelled)
+        e->setAttribute ("levelled", 1);
     for (auto& s : r.sounds)
     {
         auto* i = e->createNewChildElement ("Sound");
@@ -251,6 +361,8 @@ void save (const juce::String& host, const Result& r)
         i->setAttribute ("socket2", s.volume[1]);
         i->setAttribute ("before", juce::String (s.before, 2));
         i->setAttribute ("after", juce::String (s.after, 2));
+        if (r.levelled)
+            i->setAttribute ("level", juce::String (s.level, 2));
     }
     file().getParentDirectory().createDirectory();
     root->writeTo (file());

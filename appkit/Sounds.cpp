@@ -1,5 +1,7 @@
 #include "Sounds.h"
 
+#include <cmath>
+
 namespace sounds {
 
 namespace {
@@ -46,8 +48,17 @@ Sound make (const char* name, const char* wave, int pw, int a, int d, int s, con
 // 6581's filter path loses 7.5-11 dB on these chips), so they run the SID's volume at 5 (-9.5 dB).
 // Measured on the C64U after that, Square Lead and Organ were about 4 dB above the other five, so
 // the user had them 2 dB lower: Square Lead at 4, Organ at 12 (-1.9 dB each).
+// These volumes are for a C64U that has never been matched: Match the SIDs sets every sound's
+// volume on each chip so that they are all as loud (SidMatch.h).
+// Synth Bass is the quietest sound that holds (2026-12-26): it is capped by the quieter chip's
+// filter at volume 15, so Match the SIDs brings the others down to it. Low-pass plus band-pass was
+// 1.9 dB louder on that chip, but it overdrove that chip's filter (7 dB more above 3 kHz: every
+// other note distorted, the user heard it), so it stays low-pass. A cutoff of 800 or 950 gave
+// 0.2-0.3 dB, resonance 15 1.0 dB; Pluck gained nothing from any of them.
 // Organ held at full level with no decay, so a repeated pick (a fresh voice at the same level, and
-// the two SIDs matched) made no sound of its own: it has an accent, 15 to 11 (-2.7 dB) in 0.2 s.
+// the two SIDs matched) made no sound of its own: it has an accent, 15 to 11 (-2.7 dB). Decay 11
+// (165 ms) was still falling when a fast repeat came (0.15-0.23 s apart in session 9), so the
+// repeat hardly rose; decay 10 takes 104 ms. Decay 9 (52 ms) sounded more like a click.
 const std::vector<Sound>& sounds()
 {
     static const std::vector<Sound> list {
@@ -57,7 +68,7 @@ const std::vector<Sound>& sounds()
         make ("Flute", "tri", 2048, 2, 8, 12, "off", 2047, 0, 5),
         make ("Synth Bass", "saw", 2048, 0, 8, 8, "lp", 650, 10),
         make ("Pluck", "pulse", 1024, 0, 7, 0, "lp", 1200, 6),
-        make ("Organ", "tri+pulse", 2048, 0, 11, 11, "off", 2047, 0, 12),
+        make ("Organ", "tri+pulse", 2048, 0, 10, 11, "off", 2047, 0, 12),
     };
     return list;
 }
@@ -78,6 +89,27 @@ SoftDecay::Envelope envelope (int sound)
 {
     const auto& l = sounds();
     return sound >= 0 && sound < (int) l.size() ? l[(size_t) sound].env : SoftDecay::Envelope {};
+}
+
+double pickDb (int sound)
+{
+    const auto env = envelope (sound);
+    const double clock = SoftDecay::kPalClock;
+    const double attack = SoftDecay::attackSeconds (env.attack, clock);
+    double sum = 0.0;
+    int n = 0;
+    for (double t = 0.0; t < 0.3; t += 0.001, ++n)
+    {
+        const double level = t < attack ? 255.0 * t / attack
+                                        : SoftDecay::decayLevel (env.decay, env.sustain, (t - attack) * clock);
+        sum += (level / 255.0) * (level / 255.0);
+    }
+    return sum > 0.0 ? 10.0 * std::log10 (sum / n) : -100.0;
+}
+
+bool holds (int sound)
+{
+    return envelope (sound).sustain > 0;
 }
 
 bool usesFilter (int sound)

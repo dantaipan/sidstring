@@ -95,10 +95,12 @@ private:
 
     juce::ToggleButton synthOn { "Play the C64" };
     NoteReadout readout;
-    juce::Label soundLabel { {}, "Sound" }, voicesLabel { {}, "Voices" }, octaveLabel { {}, "Octave" },
+    juce::Label soundLabel { {}, "Sound" }, voicesLabel { {}, "Voices" }, playOnLabel { {}, "Play on" }, octaveLabel { {}, "Octave" },
                 dynamicsLabel { {}, "Dynamics: how much your picking sets the level" }, synthInfo;
     juce::ComboBox sound;
     ui::Segmented voices { { "Mono", "Octaves", "Fifths", "Unison" } }, octave { { "-2", "-1", "0", "+1", "+2" } };
+    ui::Segmented playOn { { "SID 1", "SID 2", "Both" } };
+    std::unique_ptr<juce::ParameterAttachment> playOnAttachment;
     juce::Label sensitivityLabel { {}, "Pick sensitivity: High for soft picking" };
     ui::Segmented sensitivity { { "Low", "Normal", "High" } };
     juce::Slider dynamics { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };

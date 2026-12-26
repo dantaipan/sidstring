@@ -914,3 +914,87 @@ glitched more ("almost gave up") and that "With the string" sounded bad.
 - Latency: median 26.6 ms (session 8: 27.3), low strings 49 ms on 19 notes; 31 of 148 late.
 - Notes: in Fifths the analog out carries root and fifth, so the analyser often names the fifth
   (+7, +19, +31: 28 notes); with those and its octave readings, 131 of 148 match.
+
+## Evening out the sounds (2026-12-26, 16:20-16:55)
+- The user: Organ's accent shorter, and Synth Bass sounds very quiet next to the other sounds.
+- Organ's accent: decay 11 (15 to 11 in 165 ms) became decay 10 (104 ms). In session 9 the fast
+  repeats came 150-230 ms apart, still inside the accent. Decay 9 (52 ms) had sounded like a click.
+- `probes/loudness.py` plays seven notes (E2-A4) of every sound, each on both SIDs, through the
+  hidden test "fixed notes without the tracker" (SIDstring quit). It records the stream and the
+  analog out together and gives the K-weighted (LUFS weighting) level over each note's first
+  0.3 s.
+  - The stream and the analog out agree within 0.1 dB.
+  - The plugin tests always use their own empty match file. `SIDSTRING_HW_MATCH` gives the test
+    a copy of the user's, so the notes play at the match's volumes.
+  - Notes are found by fitting the whole grid of notes, scored note by note in dB: the connect
+    thump fooled a first-onset search. The spacing is in 256-sample blocks (944 ms, not 950).
+- As the user had it (Fifths, the 15:00 match), against Flute: Organ +4.8 dB, Square Lead +3.2,
+  Thin Pulse +1.6, Fuzz Saw -2.3, Synth Bass -5.5, Pluck -6.4. Synth Bass was capped there:
+  SID 2 at 15 already, SID 1 down at 7 to match it.
+- The user chose: Match the SIDs evens the sounds out too, for any chips, and Synth Bass and
+  Pluck may get a slightly brighter tone.
+- On SID 2 at 15, the chip that limits them:
+
+  | Change | Synth Bass | Pluck |
+  |---|---|---|
+  | Cutoff 650 → 800 / 950 (Pluck 1200 → 1450 / 1700) | +0.2 / +0.3 dB | −0.2 / +0.5 dB |
+  | Resonance 10 → 15 (Pluck 6 → 12) | +1.0 dB | −0.1 dB |
+  | lp → lp+bp | +1.9 dB | −0.4 dB |
+
+  Synth Bass is now lp+bp. Pluck keeps its filter.
+- Match the SIDs now levels (`sidmatch::levelSounds`):
+  - Each sound on each socket at 15, K-weighted, a note held at full level, less what the
+    sound's envelope takes off over the first 0.3 s (`sounds::pickDb`).
+  - Target: the least of those, each sound on its quieter socket, among the sounds that hold a
+    level. Pluck (sustain 0) doesn't set it; it comes as close as it can, with its two SIDs alike.
+  - Each socket's volume closest to the target: a linear first guess, then measured steps.
+    Where the two sockets end more than 0.5 dB apart (a step is up to 3.5 dB at volumes 2-4), one
+    step on either side is tried. The two SIDs sounding alike counts twice as much as the level.
+  - Mono uses socket 1's volumes. A match saved before this (no `levelled`) keeps the old
+    behaviour: its own volume in Mono.
+  - The stream receiver keeps K-weighted sums (`KWeight.h`).
+  - About 48 s on the C64U.
+- On the C64U (the hardware test, into the tests' own file; then `loudness.py --match`):
+  - The match: volumes Square Lead 2/2, Fuzz Saw 7/10, Thin Pulse 3/3, Flute 4/4, Synth Bass
+    8/15, Pluck 8/15, Organ 5/4. The SIDs within 0.9 dB; the sounds within 1.6 dB by its own
+    measure; Pluck 3.3 dB under.
+  - Measured afterwards (Fifths, analog, against the median): Square Lead 0.0, Fuzz Saw −0.6,
+    Thin Pulse 0.0, Flute +1.0, Synth Bass −0.7, Organ +1.0, Pluck −3.3. That is 1.7 dB from
+    loudest to quietest among the sounds that hold, against 11 dB before. Mono: −0.4 to +1.0.
+  - Against the user's setup before: Synth Bass +2.0 dB, Pluck +0.1, Fuzz Saw −1.2, Flute −1.9,
+    Thin Pulse −4.5, Square Lead −6.0, Organ −6.7. The loud sounds came down to the bass.
+  - Seen, not fixed: in Fifths, Thin Pulse's low notes are 3-4 dB apart between the SIDs (it was
+    so before too). The match measures one voice per note, and Fifths plays two per SID.
+- Tests: 54 / 54 (match tests rewritten for the levelling).
+- 17:05, the user: in Fifths, every other Synth Bass note had some distortion. That was SID 2,
+  the chip the app plays only outside Mono. Its filter lets through far more above 3 kHz than
+  SID 1's (−24 against −48 dB of the total on low-pass), and lp+bp raised that to −17. Synth Bass
+  is back on low-pass. The match has to be run again: Synth Bass changed, and it sets the target,
+  so the others come down another ~1.9 dB.
+
+## Play on (2026-12-26, 17:10-17:35)
+- `captures/sessions/session-20261226-171100` (38 s): Synth Bass, Fifths, the user picking
+  F#2, G#2, B2, C#3 over and over (after the match with Synth Bass back on low-pass). With the
+  two SIDs taking turns, F#2 and B2 always played on SID 1 and G#2 and C#3 on SID 2.
+  - Level even, as matched: every note −31 to −35 dB at the C64. Pitch steady on both (2-6 cents).
+  - Tone: SID 1's notes −42 to −50 dB of their energy above 3 kHz, SID 2's −21 to −28: SID 2's
+    filter is much brighter.
+  - The note the user called distorted (the last, F#2) was on SID 1. It wobbles at about 7 Hz in
+    level and pitch as it dies away, while the string had almost stopped. SID 1's E3 and A3 in
+    the run also wobble about 3 dB in level (SID 2's under 1 dB). Which chip the user hears as
+    distorted wasn't settled by the numbers. Either way the alternation is what is awkward.
+- The user asked to play one chip at a time; Claude proposed "Play on: SID 1 / SID 2 / Both",
+  the user said yes.
+  - The `playon` parameter (default SID 1). The voicer gets one channel unless it is Both (and
+    not Mono, which stays on one SID); `send()` adds 1 to the channel for SID 2. A switch first
+    releases the sounding note, on the SID it started on.
+  - One SID suffices: Fifths and Octaves take two of its three voices per note, Unison all three.
+    The two-SID rotation was for the 6581's ADSR delay, which attack = decay = release (every
+    sound since 2026-12-16) never triggers; Mono has played on one SID since.
+  - Play page: Play on and Octave share a row (the card's hints keep their room).
+  - Test: Mono and Fifths on SID 1, SID 2 and Both, and a switch mid-note. 55 / 55.
+  - Not yet tried on the C64U: whether Fifths on one SID re-gates late, which the next session's
+    latency would show.
+  - The user: with 24 / 30 voices (UltiSIDs) Play on changes nothing. `LinkStatus::realChips`
+    (SID 1 or SID 2 is a socket's chip) now dims it there, labelled "Play on: real SIDs only".
+    Test against the fake C64U with UltiSIDs mapped. 56 / 56.

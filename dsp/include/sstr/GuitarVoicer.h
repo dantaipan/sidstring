@@ -7,9 +7,9 @@
 // Each new note goes to the next of `channels` MIDI channels (one SID each, in the engine's split
 // layout), round robin: the 6581 delays a gate-on up to 33 ms when it re-gates a voice that was
 // just playing (its "ADSR delay"), so a new pick, even of the same note, plays a voice that has
-// been resting. Bends go to the sounding note's channel only. (SIDstring's Mono gives it one
-// channel: the two 6581s sound different, appkit/Sounds.h monoOnOneSid; the engine then takes the
-// first SID's voices in turn.)
+// been resting. Bends go to the sounding note's channel only. (SIDstring gives it one channel
+// unless Play on is Both: two 6581s sound different. The engine then takes that SID's voices in
+// turn, and attack = decay = release keeps the ADSR delay away.)
 //
 // What it doesn't follow (a live session, NOTES.md "First live session"): a pitch moving faster than
 // a finger bends, a string being damped, or a jump up to a harmonic of the sounding pitch (2x to 8x,

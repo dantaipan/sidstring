@@ -60,10 +60,11 @@ def db(v: float) -> float:
 
 SOUNDS = ["Square Lead", "Fuzz Saw", "Thin Pulse", "Flute", "Synth Bass", "Pluck", "Organ"]
 CHOICES = {"input": ["Auto", "Input 1", "Input 2"], "voices": ["Mono", "Octaves", "Fifths", "Unison"],
+           "playon": ["SID 1", "SID 2", "Both"],
            "sensitivity": ["Low", "Normal", "High"], "hum": ["Off", "50 Hz", "60 Hz"],
            "c64audio": ["Mono", "Stereo"], "fade": ["Sound", "With the string"], "sound": SOUNDS}
 DEFAULTS = {"sound": 0, "voices": 0, "octave": 0, "dynamics": 60, "sensitivity": 1, "hum": 0,
-            "input": 0, "dry": 100, "synth": 1, "c64audio": 0, "fade": 0}
+            "input": 0, "dry": 100, "synth": 1, "c64audio": 0, "fade": 0, "playon": 0}
 JUCE_B64 = ".ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+"
 
 
@@ -224,7 +225,7 @@ def record(args) -> Path | None:
     print(f"Saved {out} (channel 1 guitar, channel 2 C64)")
     if settings:
         print(f"SIDstring's settings, {settings_note(settings)}: "
-              + ", ".join(f"{k} {settings[k]}" for k in ("sound", "voices", "octave", "dynamics", "sensitivity", "hum", "fade")))
+              + ", ".join(f"{k} {settings[k]}" for k in ("sound", "voices", "playon", "octave", "dynamics", "sensitivity", "hum", "fade")))
         if settings.get("app_started"):
             print("  Say what you played with, or analyse with --set, e.g. --set voices=Octaves")
     return out
@@ -532,7 +533,7 @@ def summarise(res: dict, settings: dict | None) -> str:
     lat = np.array([p["latency"] for p in played]) * 1000
     if settings:
         L.append(f"SIDstring settings ({settings_note(settings)}): " + ", ".join(
-            f"{k} {settings.get(k)}" for k in ("sound", "voices", "octave", "dynamics", "sensitivity", "hum", "fade", "input")))
+            f"{k} {settings.get(k)}" for k in ("sound", "voices", "playon", "octave", "dynamics", "sensitivity", "hum", "fade", "input")))
     L.append(f"{res['seconds']:.0f} s. Guitar peak {res['dry_peak_db']:.1f} dBFS, noise {res['dry_noise_db']:.1f}; "
              f"C64 peak {res['wet_peak_db']:.1f} dBFS, noise {res['wet_noise_db']:.1f}"
              + (f"; CLIPPED guitar {res['dry_clipped']}" if res["dry_clipped"] else "")

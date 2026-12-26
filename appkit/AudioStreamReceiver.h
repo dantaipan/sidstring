@@ -19,6 +19,8 @@
 // anything else (e.g. PS64) until stopped.
 #pragma once
 
+#include "KWeight.h"
+
 #include <juce_audio_basics/juce_audio_basics.h>
 
 #include <atomic>
@@ -67,6 +69,7 @@ public:
     {
         uint64_t frames = 0;
         double sum[2] {}, sumSq[2] {};
+        double kSq[2] {};   // the samples' squares through the K-weighting (KWeight.h): loudness
     };
     Energy energy() const;
 
@@ -95,6 +98,7 @@ private:
     std::atomic<double> lastPacketMs { 0 }, levelMs { 0 }, ratioNow { 1 }, targetNow { 15 };
     mutable std::mutex energyMutex;   // receive thread, energy() readers
     Energy received;
+    KWeight kWeight[2];               // receive thread only
 
     // audio thread state
     double hostRate = 48000.0;

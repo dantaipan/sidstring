@@ -15,6 +15,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout SidStringProcessor::createLa
     for (auto& n : sounds::voiceModeLabels()) modeLabels.add (n);
     layout.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { "sound", 1 }, "Sound", soundNames, 0));
     layout.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { "voices", 1 }, "Voices", modeLabels, 0));
+    // which SID chip plays the notes: one (two 6581s sound different, most in their filters, so
+    // alternating picks went light, dark, light: NOTES.md "Play on"), or each pick on the next.
+    // Mono always plays on one (SID 1 with Both).
+    layout.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { "playon", 1 }, "Play On",
+                                                              juce::StringArray { "SID 1", "SID 2", "Both" }, 0));
     layout.add (std::make_unique<juce::AudioParameterInt> (juce::ParameterID { "octave", 1 }, "Octave", -2, 2, 0));
     layout.add (std::make_unique<juce::AudioParameterInt> (juce::ParameterID { "dynamics", 1 }, "Dynamics", 0, 100, 60,
                                                            juce::AudioParameterIntAttributes().withLabel ("%")));
@@ -47,6 +52,7 @@ SidStringProcessor::SidStringProcessor()
     synthParam = apvts.getRawParameterValue ("synth");
     soundParam = apvts.getRawParameterValue ("sound");
     voicesParam = apvts.getRawParameterValue ("voices");
+    playOnParam = apvts.getRawParameterValue ("playon");
     octaveParam = apvts.getRawParameterValue ("octave");
     dynamicsParam = apvts.getRawParameterValue ("dynamics");
     sensitivityParam = apvts.getRawParameterValue ("sensitivity");
@@ -133,15 +139,16 @@ void SidStringProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 void SidStringProcessor::send (const sstr::NoteEvent& e)
 {
     using T = sstr::NoteEvent::Type;
+    const int ch = e.channel + firstChannel;   // Play on SID 2: the second SID's part
     switch (e.type)
     {
         case T::NoteOn:
-            controller->pushEvent (msid::MidiEvent::noteOn (e.channel, e.note, e.value));
+            controller->pushEvent (msid::MidiEvent::noteOn (ch, e.note, e.value));
             notesStarted.fetch_add (1, std::memory_order_relaxed);
             break;
-        case T::NoteOff: controller->pushEvent (msid::MidiEvent::noteOff (e.channel, e.note)); break;
-        case T::Bend:    controller->pushEvent (msid::MidiEvent::bend (e.channel, e.value)); break;
-        case T::Level:   controller->pushEvent (msid::MidiEvent::cc (e.channel, C64Link::kStringLevelCc, e.value)); break;
+        case T::NoteOff: controller->pushEvent (msid::MidiEvent::noteOff (ch, e.note)); break;
+        case T::Bend:    controller->pushEvent (msid::MidiEvent::bend (ch, e.value)); break;
+        case T::Level:   controller->pushEvent (msid::MidiEvent::cc (ch, C64Link::kStringLevelCc, e.value)); break;
     }
 }
 
@@ -200,10 +207,22 @@ void SidStringProcessor::runSynth (const float* in, int n)
     controller->setSynth ((int) soundParam->load(), (int) voicesParam->load(), (int) dynamicsParam->load());
     controller->setMonoOut (c64AudioParam->load() < 0.5f);
     voicer.setTranspose (12 * (int) std::lround (octaveParam->load()));
-    const bool oneSid = sounds::monoOnOneSid ((int) voicesParam->load());
-    voicer.setChannels (oneSid ? 1 : controller->channels());
     voicer.setFollowLevel (fadeParam->load() > 0.5f);
     sstr::NoteEvent ev[sstr::GuitarVoicer::kMaxEvents];
+    // Play on: one SID (the voicer's one channel, on SID 1's part or SID 2's) or each pick on the
+    // next. Mono plays on one SID even with Both.
+    const int sids = controller->channels();
+    const int playOn = (int) playOnParam->load();
+    const bool both = playOn == 2 && ! sounds::monoOnOneSid ((int) voicesParam->load()) && sids > 1;
+    const int first = playOn == 1 && sids > 1 ? 1 : 0;
+    if (first != firstChannel)
+    {
+        // the sounding note ends on the SID it started on
+        for (int i = 0, k = voicer.release (ev); i < k; ++i)
+            send (ev[i]);
+        firstChannel = first;
+    }
+    voicer.setChannels (both ? sids : 1);
     if (! on && synthWasOn)
         for (int i = 0, k = voicer.release (ev); i < k; ++i)
             send (ev[i]);

@@ -36,14 +36,15 @@ before connecting the other.
 
 1. **Setup** page: press **Find**, or type the C64U's address. If there's only one C64U on the
    network, SIDstring connects to it by itself the first time.
-2. Press **Match the SIDs** once. It takes about 40 seconds; see below.
+2. Press **Match the SIDs** once. It takes about 50 seconds; see below.
 3. **Play** page: pick a sound and play. **Test note** checks the connection to the C64U
    without a guitar, and **Silence** stops every voice.
 
 | Setting | What it does |
 |---|---|
 | Sound | Square Lead, Fuzz Saw, Thin Pulse, Flute, Synth Bass, Pluck or Organ |
-| Voices | **Mono**: one note at a time, on SID 1. **Octaves**, **Fifths** and **Unison** use both SIDs |
+| Voices | **Mono**: one voice per note. **Octaves** and **Fifths**: a second voice an octave or a fifth up. **Unison**: all three voices of a SID, slightly detuned |
+| Play on | Which SID chip plays: **SID 1** (the default), **SID 2**, or **Both**, each pick on the next. No two 6581s sound alike, so on Both alternate notes can differ in tone. Mono always plays on one chip. Only for real chips: with 24 or 30 voices it's dimmed, since UltiSIDs all sound alike |
 | Octave | Moves the C64 up or down, from −2 to +2 octaves |
 | Dynamics | How much your picking sets each note's level. At 0, every note plays at the same level |
 | Fade | **Sound**: the note fades the way the sound does. **With the string**: it also follows your guitar's level |
@@ -70,25 +71,33 @@ before connecting the other.
 
 No two 6581 chips sound exactly alike, and their filters differ most. On the development C64U,
 one chip was 4–6 dB quieter than the other with the same filter settings. Notes go to the two
-SIDs in turn, so repeated notes went loud, quiet, loud.
+SIDs in turn, so repeated notes went loud, quiet, loud. The sounds weren't equally loud either:
+through the filter, Synth Bass came out about 10 dB under Organ.
 
-**Match the SIDs** (on the Setup page) fixes this:
+**Match the SIDs** (on the Setup page) fixes both:
 
 - It plays a few held notes of each sound on each chip and measures them from the C64U's audio
   stream. If the stream is off, it turns it on for the match.
-- It then sets each chip's volume for each sound, so that a note sounds the same on either chip.
-- When it's done, the line next to the button says what it changed. Hover over the line to see
-  every sound.
+- It then sets each chip's volume for each sound, so that every sound is about as loud as the
+  others, and a note sounds the same on either chip.
+- When it's done, the line next to the button says how close it got. Hover over the line to
+  see every sound.
 
 How it decides:
 
-- It turns SID 2 up or down to match SID 1, so each sound stays as loud as it is in Mono. SID 1
-  only comes down when SID 2 is already at full volume and still quieter.
+- Loudness is measured the way the ear weighs it (the K-weighting used for LUFS), allowing for
+  how each sound's envelope fades after a pick.
+- A chip's volume can only turn a sound down. So every sound comes down to the level of the
+  quietest one that holds a note, on its quieter chip at full volume. Pluck dies away after the
+  pick, so it doesn't pull the others down; it gets as close as it can (on the development
+  C64U, about 3 dB under the rest).
+- When the volume steps are too coarse to get both, the two chips sounding alike wins over the
+  sounds matching each other exactly.
 - It keeps the result for each C64U, along with the chips that C64U reported. SIDstring doesn't
   use a match made for different chips, or for a sound that has changed since.
 - SIDstring can't tell when one chip is swapped for another of the same type, so **press the
   button again after changing a chip**.
-- Mono plays on SID 1 only, so the match doesn't affect it.
+- With Play on set to one chip, every note plays at that chip's volumes from the match.
 
 ### What SIDstring changes on your C64U
 

@@ -178,6 +178,8 @@ void AudioStreamReceiver::receiveLoop()
                     const double v = (int16_t) (p[0] | p[1] << 8) / 32768.0;
                     e.sum[c] += v;
                     e.sumSq[c] += v * v;
+                    const double k = kWeight[c].process (v);
+                    e.kSq[c] += k * k;
                 }
             std::lock_guard g (energyMutex);
             received.frames += frames;
@@ -185,6 +187,7 @@ void AudioStreamReceiver::receiveLoop()
             {
                 received.sum[c] += e.sum[c];
                 received.sumSq[c] += e.sumSq[c];
+                received.kSq[c] += e.kSq[c];
             }
         }
         uint64_t w = writePos.load (std::memory_order_relaxed);

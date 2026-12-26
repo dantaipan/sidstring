@@ -14,6 +14,12 @@ namespace sounds {
 const std::vector<msid::Preset>& presets();
 /// A sound's own decay and sustain, which SoftDecay plays on top of presets()[sound].
 SoftDecay::Envelope envelope (int sound);
+/// How much quieter a pick on this sound is than the same note held at full level (the chip's
+/// sustain 15, as Match the SIDs plays it): its envelope's mean power over the first 0.3 s (the
+/// attack, then SoftDecay's decay to the sustain), in dB, 0 or less.
+double pickDb (int sound);
+/// Whether the sound holds a level (sustain above 0) rather than dying away after the pick.
+bool holds (int sound);
 std::vector<std::string> names();
 /// Whether the sound plays through the SID's filter (which differs from one 6581 to the next).
 bool usesFilter (int sound);

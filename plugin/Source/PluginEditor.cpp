@@ -121,9 +121,10 @@ SetupPage::SetupPage (SidStringProcessor& p) : proc (p)
     find.onClick = [this] { startFind(); };
     addAndMakeVisible (find);
 
-    matchSids.setTooltip ("Plays each sound on both of the C64U's SID chips (about 40 seconds, out loud) and "
+    matchSids.setTooltip ("Plays each sound on both of the C64U's SID chips (about 50 seconds, out loud) and "
                           "measures them from its audio stream, then sets each chip's volume per sound so that "
-                          "a note sounds the same on either. Kept for this C64U; match again after changing a chip.");
+                          "every sound is as loud as the others, on either chip. Kept for this C64U; match again "
+                          "after changing a chip.");
     matchSids.getProperties().set ("border", (int) selBorder.getARGB());
     matchSids.setColour (juce::TextButton::buttonColourId, selBg);
     matchSids.setColour (juce::TextButton::textColourOffId, selText);
@@ -525,7 +526,7 @@ PlayPage::PlayPage (SidStringProcessor& p)
     addAndMakeVisible (synthOn);
     readout.setTooltip ("The note SIDstring hears from your guitar, how in tune it is, and the note the SID plays");
     addAndMakeVisible (readout);
-    for (auto* l : { &soundLabel, &voicesLabel, &octaveLabel, &dynamicsLabel, &sensitivityLabel, &fadeLabel })
+    for (auto* l : { &soundLabel, &voicesLabel, &playOnLabel, &octaveLabel, &dynamicsLabel, &sensitivityLabel, &fadeLabel })
     {
         l->setFont (ui::font (ui::type::small));
         l->setColour (juce::Label::textColourId, dim);
@@ -539,12 +540,22 @@ PlayPage::PlayPage (SidStringProcessor& p)
     addAndMakeVisible (sound);
 
     voices.setTooltip ("Mono: one SID voice. Octaves / Fifths: a second voice an octave or a fifth up. "
-                       "Unison: every voice of every SID, slightly detuned");
+                       "Unison: all three voices of a SID, slightly detuned");
     voicesAttachment = std::make_unique<juce::ParameterAttachment> (*p.apvts.getParameter ("voices"),
                                                                     [this] (float v) { voices.setSelected (juce::roundToInt (v)); });
     voices.onChange = [this] (int i) { voicesAttachment->setValueAsCompleteGesture ((float) i); };
     voicesAttachment->sendInitialUpdate();
     addAndMakeVisible (voices);
+
+    playOn.setTooltip ("Which of the C64U's SID chips plays your notes. On one chip every note sounds the same: no two "
+                       "6581s sound alike, most of all through the filter. Both: each pick goes to the next chip. "
+                       "Mono always plays on one chip (SID 1 with Both). Only for the real chips in the C64U's "
+                       "sockets: UltiSIDs (24 or 30 voices) all sound alike");
+    playOnAttachment = std::make_unique<juce::ParameterAttachment> (*p.apvts.getParameter ("playon"),
+                                                                    [this] (float v) { playOn.setSelected (juce::roundToInt (v)); });
+    playOn.onChange = [this] (int i) { playOnAttachment->setValueAsCompleteGesture ((float) i); };
+    playOnAttachment->sendInitialUpdate();
+    addAndMakeVisible (playOn);
 
     octave.setTooltip ("Play the SID this many octaves away from the guitar (from the next note)");
     octaveAttachment = std::make_unique<juce::ParameterAttachment> (*p.apvts.getParameter ("octave"),
@@ -632,6 +643,11 @@ void PlayPage::refresh (const LinkStatus& st)
     c64Info.setText (info, juce::dontSendNotification);
     testNote.setEnabled (connected);
     goToSetup.setVisible (! connected);
+    // Play on picks between real chips; UltiSIDs (24 / 30 voices, or mapped by the C64U) all sound alike
+    const bool chips = ! connected || st.realChips;
+    playOn.setEnabled (chips);
+    playOn.setAlpha (chips ? 1.0f : 0.45f);
+    playOnLabel.setText (chips ? "Play on" : "Play on: real SIDs only", juce::dontSendNotification);
     streaming = st.audio.isNotEmpty();
     updateSynthInfo();
 }
@@ -700,7 +716,13 @@ void PlayPage::resized()
     c.removeFromTop (12);
     place (c, soundLabel, sound, 30);
     place (c, voicesLabel, voices, 30);
-    place (c, octaveLabel, octave, 30);
+    {   // Play on and Octave side by side
+        auto pair = c.removeFromTop (16 + 4 + 30 + 10);
+        auto half = pair.removeFromLeft ((pair.getWidth() - 16) / 2);
+        pair.removeFromLeft (16);
+        place (half, playOnLabel, playOn, 30);
+        place (pair, octaveLabel, octave, 30);
+    }
     place (c, sensitivityLabel, sensitivity, 30);
     place (c, dynamicsLabel, dynamics, 28);
     place (c, fadeLabel, fade, 30);

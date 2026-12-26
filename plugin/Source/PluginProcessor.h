@@ -81,6 +81,7 @@ private:
     std::atomic<float>* synthParam = nullptr;
     std::atomic<float>* soundParam = nullptr;
     std::atomic<float>* voicesParam = nullptr;
+    std::atomic<float>* playOnParam = nullptr;
     std::atomic<float>* octaveParam = nullptr;
     std::atomic<float>* dynamicsParam = nullptr;
     std::atomic<float>* sensitivityParam = nullptr;
@@ -93,6 +94,7 @@ private:
     sstr::GuitarVoicer voicer { 12.0 };            // C64Link's engine bends ±12 semitones
     bool synthWasOn = false, trackerActive = false;
     int appliedSensitivity = -1, appliedHum = -1;
+    int firstChannel = 0;   // Play on SID 2: 1 (send() adds it to the voicer's channel)
     // Auto input (audio thread): each input's power, measured only while the SID is quiet
     std::array<double, 2> autoPower {};
     int autoChoice = 0;

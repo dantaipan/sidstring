@@ -53,6 +53,8 @@ struct LinkStatus
     juce::String audio;                  // C64 audio stream state ("" = off)
     juce::String sids;                   // e.g. "Found: $D400 socket 1 (6581), $D420 socket 2 (6581)"
     bool sidsProblem = false;
+    bool realChips = false;              // SID 1 or SID 2 (the first two parts) is a socket's real chip:
+                                         // Play on chooses between chips that sound different
     bool lanBlocked = false;
     int numSids = 0;
     double writesPerSec = 0;
