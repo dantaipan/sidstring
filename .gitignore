@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+config.local.toml
+captures/
+build/
+*.wav
+!tests/data/*.wav
