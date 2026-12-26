@@ -22,4 +22,7 @@ if(SIDSTRING_BUILD_TESTS)
 
     add_executable(sstr-track-report tests/track_report.cpp)
     target_link_libraries(sstr-track-report PRIVATE sstr::dsp)
+
+    add_executable(sstr-notes tests/notes.cpp)   # probes/compare
+    target_link_libraries(sstr-notes PRIVATE sstr::dsp)
 endif()

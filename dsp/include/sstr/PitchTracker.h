@@ -6,6 +6,7 @@
 // start) -> pitch every hop (bends, vibrato) -> ended (quiet, or no pitch for a while).
 #pragma once
 
+#include "sstr/Fft.h"
 #include "sstr/HumFilter.h"
 #include "sstr/Mpm.h"
 
@@ -25,6 +26,13 @@ enum class Sensitivity { Low, Normal, High };
 /// must also stand clear of the input's own noise, measured as it goes (the quietest recent hops),
 /// not of a fixed level: the same settings work for a dark or quiet pickup and at any interface
 /// gain. (Phase 0's fixed floor missed a neck pickup: rolled off at 1 kHz, nothing 30 dB down.)
+///
+/// A second check, after aubio's "hfc" onset detector (aubio 0.4.9, read from its source): the
+/// high-frequency content of a 1024-point Hann spectrum every hop, sum (k + 1) log (1 + |X_k|), and
+/// a pick where it peaks above the median plus `hfcThreshold` times the mean of its last 7 values
+/// (smoothed as aubio does, its biquad included). Its threshold moves with the signal, so it finds
+/// a re-pick of a string that is still ringing, or a pick on another string, which the first check
+/// (a 4-8 x jump over a slow average) misses (NOTES.md "SIDstring's tracker against aubio").
 class OnsetDetector
 {
 public:
@@ -34,6 +42,8 @@ public:
     void setSensitivity (Sensitivity);
     /// RT-safe (the combs are made in the constructor).
     void setMains (Mains);
+    /// The HFC check's threshold: < 0 by the sensitivity, 0 off (for the comparison harness).
+    void setHfcThreshold (double);
 
 private:
     struct View
@@ -56,6 +66,14 @@ private:
     float scratch[1024] {};
     double ratio = 6.0, overNoise = 16.0, rise;
     int hold = 0, holdHops, warmHops;
+
+    bool hfcPeak (const float* x, int n, double thr);   // the HFC check, this hop
+    Fft fft;
+    int hfcN;                                // the spectrum's size (1024 at 48 kHz)
+    std::vector<float> hfcRing, hfcWin, hfcRe, hfcIm;
+    int hfcPos = 0;
+    double keep[7] {}, peek[3] {};
+    double hfcThr = 0.25, hfcOverride = -1.0;
 };
 
 struct TrackFrame
@@ -86,6 +104,7 @@ public:
         double minNoteMs = 30.0;       // the level can't end a note sooner
         Sensitivity sensitivity = Sensitivity::Normal;   // the onset detector's
         Mains mains = Mains::Off;                        // buzz the onset detector ignores
+        double hfcThreshold = -1.0;    // the onset detector's HFC check: < 0 by the sensitivity, 0 off
     };
 
     explicit PitchTracker (double sampleRate);
@@ -94,7 +113,13 @@ public:
     double sampleRate() const { return sr; }
     int hopSize() const { return hop; }
     const Settings& settings() const { return cfg; }
-    void setSettings (const Settings& s) { cfg = s; onsets.setSensitivity (s.sensitivity); onsets.setMains (s.mains); }
+    void setSettings (const Settings& s)
+    {
+        cfg = s;
+        onsets.setSensitivity (s.sensitivity);
+        onsets.setMains (s.mains);
+        onsets.setHfcThreshold (s.hfcThreshold);
+    }
     void setMains (Mains m) { cfg.mains = m; onsets.setMains (m); }
     void setSensitivity (Sensitivity v) { cfg.sensitivity = v; onsets.setSensitivity (v); }
     /// The input's noise (RMS), as measured between notes.

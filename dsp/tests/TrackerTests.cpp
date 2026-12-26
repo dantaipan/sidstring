@@ -686,6 +686,41 @@ TEST_CASE ("Tracker: the DI take's open strings, as probes/di_report.py", "[dsp]
     }
 }
 
+// The same take: five picks that Basic Pitch hears (probes/compare/compare.py) and the energy
+// jump alone misses, each a re-pick while the last note still rings. The HFC check (aubio's
+// onset detector) finds them, and adds no more than a few onsets elsewhere.
+TEST_CASE ("Tracker: the HFC check finds the DI take's re-picks the energy jump misses", "[dsp][di]")
+{
+    std::filesystem::path wav = SSTR_SOURCE_DIR "/captures/DI for sidstring.wav";
+    if (auto* e = std::getenv ("SIDSTRING_DI_WAV"))
+        wav = e;
+    if (! std::filesystem::exists (wav))
+        SKIP ("no DI take at " << wav);
+    double sr = 0;
+    auto x = test::loadWav (wav.string(), sr);
+    REQUIRE (! x.empty());
+    auto onsets = [&] (double hfc) {
+        PitchTracker::Settings set;
+        set.hfcThreshold = hfc;
+        return test::trackAll (x, sr, set);
+    };
+    const auto off = onsets (0.0), on = onsets (-1.0);
+    auto caught = [] (const std::vector<test::NoteReport>& all, double t) {
+        return std::any_of (all.begin(), all.end(), [t] (const auto& r) { return r.onset >= t - 0.015 && r.onset <= t + 0.12; });
+    };
+    int missedOff = 0;
+    for (double t : { 15.598, 16.859, 18.560, 18.887, 47.670 })
+    {
+        INFO ("the re-pick at " << t << " s");
+        CHECK (caught (on, t));
+        missedOff += caught (off, t) ? 0 : 1;
+    }
+    CHECK (missedOff >= 4);
+    INFO (off.size() << " onsets without the HFC check, " << on.size() << " with it");
+    CHECK (on.size() >= off.size() + 4);
+    CHECK (on.size() <= off.size() + 8);
+}
+
 // ------------------------------------------------------------------ the neck view
 
 TEST_CASE ("NeckGuess: every place a note can be played", "[dsp]")
@@ -728,4 +763,3 @@ TEST_CASE ("NeckGuess: a bend shows as frets along the string", "[dsp]")
     CHECK (NeckGuess::bend (440.0 * std::pow (2.0, 0.25 / 12.0), 69) == Approx (0.25).margin (1e-6));
     CHECK (NeckGuess::bend (0.0, 69) == 0.0);
 }
-

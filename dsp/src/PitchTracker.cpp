@@ -16,11 +16,87 @@ double dbToGain (double db) { return std::pow (10.0, db / 20.0); }
 OnsetDetector::OnsetDetector (double sampleRate, int hop)
     : rise (std::pow (10.0, 1.5 / 10.0 * hop / sampleRate)),               // the noise estimate creeps up 1.5 dB/s
       holdHops ((int) (0.05 * sampleRate / hop)),
-      warmHops ((int) (0.1 * sampleRate / hop))
+      warmHops ((int) (0.1 * sampleRate / hop)),
+      fft (nextPow2 (scaled (1024, sampleRate))),
+      hfcN (nextPow2 (scaled (1024, sampleRate)))
 {
     comb50.prepare (sampleRate, 50.0, 0.0);
     comb60.prepare (sampleRate, 60.0, 0.0);
+    hfcRing.assign ((size_t) hfcN, 0.0f);
+    hfcRe.assign ((size_t) hfcN, 0.0f);
+    hfcIm.assign ((size_t) hfcN, 0.0f);
+    hfcWin.resize ((size_t) hfcN);
+    for (int i = 0; i < hfcN; ++i)   // aubio's "hanningz"
+        hfcWin[(size_t) i] = (float) (0.5 * (1.0 - std::cos (2.0 * M_PI * i / hfcN)));
     reset();
+}
+
+void OnsetDetector::setHfcThreshold (double t)
+{
+    hfcOverride = t;
+}
+
+bool OnsetDetector::hfcPeak (const float* x, int n, double thr)
+{
+    // the last hfcN samples, windowed: the spectrum's high-frequency content, log-compressed
+    // (aubio's "hfc" defaults: compression 1)
+    for (int i = 0; i < n; ++i)
+    {
+        hfcRing[(size_t) hfcPos] = x[i];
+        hfcPos = (hfcPos + 1) % hfcN;
+    }
+    for (int i = 0; i < hfcN; ++i)
+    {
+        hfcRe[(size_t) i] = hfcRing[(size_t) ((hfcPos + i) % hfcN)] * hfcWin[(size_t) i];
+        hfcIm[(size_t) i] = 0.0f;
+    }
+    fft.transform (hfcRe.data(), hfcIm.data(), hfcN, false);
+    double hfc = 0.0;
+    for (int k = 0; k <= hfcN / 2; ++k)
+        hfc += (k + 1) * std::log (1.0 + std::sqrt ((double) hfcRe[(size_t) k] * hfcRe[(size_t) k] + (double) hfcIm[(size_t) k] * hfcIm[(size_t) k]));
+
+    // aubio's peak picker: the last 7 values, smoothed forward and back by its biquad (as aubio
+    // 0.4.9 has it: b = 0.160, 0.320, 0.160, a1 = 0.235), then value 5 against median + thr x mean
+    for (int i = 0; i < 6; ++i)
+        keep[i] = keep[i + 1];
+    keep[6] = hfc;
+    double proc[7], tmp[7];
+    auto biquad = [] (double* v) {
+        double x1 = 0, x2 = 0, y1 = 0;
+        for (int i = 0; i < 7; ++i)
+        {
+            const double y = 0.15998789 * v[i] + 0.31997577 * x1 + 0.15998789 * x2 - 0.23484048 * y1;
+            x2 = x1;
+            x1 = v[i];
+            y1 = y;
+            v[i] = y;
+        }
+    };
+    std::copy (keep, keep + 7, proc);
+    biquad (proc);
+    for (int i = 0; i < 7; ++i)
+        tmp[i] = proc[6 - i];
+    biquad (tmp);
+    double mean = 0.0;
+    for (int i = 0; i < 7; ++i)
+    {
+        proc[i] = tmp[6 - i];
+        mean += proc[i];
+    }
+    mean /= 7.0;
+    std::copy (proc, proc + 7, tmp);
+    std::nth_element (tmp, tmp + 3, tmp + 7);
+    const double median = tmp[3];
+    peek[0] = peek[1];
+    peek[1] = peek[2];
+    peek[2] = proc[5] - median - mean * thr;
+    if (! (peek[1] > peek[0] && peek[1] > peek[2] && peek[1] > 0.0))
+        return false;
+    // aubio's silence gate: the hop under -70 dB (mean square) is no pick
+    double ms = 0.0;
+    for (int i = 0; i < n; ++i)
+        ms += (double) x[i] * x[i];
+    return ms / std::max (1, n) >= 1e-7;
 }
 
 void OnsetDetector::setMains (Mains m)
@@ -40,6 +116,10 @@ void OnsetDetector::setMains (Mains m)
 
 void OnsetDetector::reset()
 {
+    std::fill (hfcRing.begin(), hfcRing.end(), 0.0f);
+    hfcPos = 0;
+    std::fill (keep, keep + 7, 0.0);
+    std::fill (peek, peek + 3, 0.0);
     edge = quiet = View {};
     sinceOnset = 1 << 20;
     prev = prevQuiet = 0.0;
@@ -53,9 +133,9 @@ void OnsetDetector::setSensitivity (Sensitivity v)
     // ratios are energy over the long average; overNoise is energy over the noise (16 = 12 dB)
     switch (v)
     {
-        case Sensitivity::Low:    ratio = 8.0; overNoise = 40.0; break;
-        case Sensitivity::Normal: ratio = 6.0; overNoise = 16.0; break;
-        case Sensitivity::High:   ratio = 4.0; overNoise = 6.0; break;
+        case Sensitivity::Low:    ratio = 8.0; overNoise = 40.0; hfcThr = 0.4; break;
+        case Sensitivity::Normal: ratio = 6.0; overNoise = 16.0; hfcThr = 0.25; break;
+        case Sensitivity::High:   ratio = 4.0; overNoise = 6.0; hfcThr = 0.4;  break;
     }
 }
 
@@ -88,6 +168,10 @@ bool OnsetDetector::process (const float* x, int n)
     e /= std::max (1, n);
     bool jumps = edge.update (e, ratio, overNoise, rise);
     ++sinceOnset;
+    const double thr = hfcOverride >= 0.0 ? hfcOverride : hfcThr;
+    const bool hfc = hfcPeak (x, n, thr);   // runs every hop: its history must stay current
+    if (thr > 0.0)
+        jumps = jumps || (hfc && e > overNoise * std::max (0.0, edge.noise));
     if (use50 || use60)
     {
         std::copy (x, x + n, scratch);
@@ -135,6 +219,7 @@ PitchTracker::PitchTracker (double sampleRate, Settings s)
 {
     onsets.setSensitivity (cfg.sensitivity);
     onsets.setMains (cfg.mains);
+    onsets.setHfcThreshold (cfg.hfcThreshold);
     for (int w : { 512, 768, 1024, 1400 })
         searchWins.push_back (scaled (w, sr));
     ring.assign ((size_t) maxWin, 0.0f);

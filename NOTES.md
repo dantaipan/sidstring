@@ -815,3 +815,102 @@ glitched more ("almost gave up") and that "With the string" sounded bad.
   C64 (the accent: C64 median −10 dB/s); in the take before, Organ's repeats made no sound.
 - 2 possible picks the tracker didn't hear (2.6 %; 6 % in the clipped take).
 - Latency median 27.3 ms; low strings 41 ms.
+
+## SIDstring's tracker against aubio, refereed by Basic Pitch (2026-12-26, 16:30)
+- The user asked whether existing guitar-to-MIDI libraries were worth testing against SIDstring's
+  tracker; Claude recommended aubio (live, monophonic: same job) and Basic Pitch (offline,
+  polyphonic) as an independent referee, and skipping Essentia and the Linux polyphonic detector.
+  The user said yes.
+- Setup: `.venv-compare/` (Python 3.12; ignored by git). aubio 0.4.9 built from source with
+  `CFLAGS=-Wno-error=incompatible-function-pointer-types` (numpy 2 + new clang). Basic Pitch 0.4.0
+  installed `--no-deps` on onnxruntime (its declared TensorFlow has no Python 3.12 macOS build),
+  plus `setuptools<81` for resampy. The harness is `probes/compare/compare.py` (run it with `.venv-compare/bin/python`; takes
+  and cached results go in `captures/compare/`), with `sstr-notes` (`dsp/tests/notes.cpp`) for
+  SIDstring's side.
+- Material: the guitar channel of the 13 session takes, `captures/DI for sidstring.wav` and the
+  user's DAW takes 2 and 3: 22.9 min.
+- Referee: Basic Pitch notes grouped into picks (starts within 50 ms), kept where a note has
+  confidence ≥ 0.5 and the guitar's level rises ≥ 6 dB; time = where the rise starts. 2383 picks
+  (703 note starts left out: overtones, ringing strings). Still counts some strums twice and some
+  legato notes, so "caught" understates everyone (the latest take: SIDstring 75 of 80).
+- Notes (pick → note played; delay from the attack's start):
+  - SIDstring as recorded: caught 72.6 %, extra 193, delay median 11.1 ms (90 % 17.7), right note
+    94.7 %, octave off 0.3 %. Low / Normal / High: caught 65.5 / 71.1 / 77.2 %, extra 118 / 152 / 342.
+  - aubio notes at its own sizes (window 512, hop 256): caught 57.7 %, extra 520, delay 41 ms,
+    right note 80 %. At hop 64 it names the previous note (its 6-reading median lags).
+  - aubio parts (its best pick detector, tuned here, + yinfft, the note once 3 hops agree): caught
+    66 %, extra 384, delay 9.9 ms, right note 70.5 %.
+- Pick detection alone (when it fired; 30 ms early allowed): aubio HFC (threshold 0.25, tuned on
+  these takes) F1 0.768, caught 70.2 %, extra 301; aubio MKL and energy close behind. SIDstring's
+  onsets F1 0.70 (Normal: caught 65.8 %, extra 536; High 0.72). SIDstring's fire about 5 ms earlier.
+- Overlap (picks caught by SIDstring's notes vs aubio HFC): both 1519, SIDstring only 227, aubio
+  only 165, neither 472. The session analyses' own "possible picks the tracker didn't hear"
+  (137): aubio HFC fired at 91 of them. The aubio-only picks aren't fast repeats (median 262 ms
+  after the pick before).
+- Conclusions: SIDstring's pitch path and voicer are clearly better than aubio's (right note 95 %
+  vs 70-80 %, at the same or lower delay): nothing to take there. aubio's HFC pick detection with
+  its adaptive peak picking catches about two thirds of the picks SIDstring is known to miss,
+  probably re-picks and picks on another string while one rings (SIDstring's detector wants a 6×
+  jump over a slow average). Worth trying in SIDstring's own OnsetDetector as a second view,
+  judged on this harness (more caught without more extra notes). aubio's threshold was tuned on
+  these same takes, so the real gain will be smaller.
+
+## aubio's HFC pick detector inside OnsetDetector (2026-12-26, 17:30)
+- The user said yes to trying it. `OnsetDetector` now runs a second check beside the energy jump:
+  aubio's HFC detector rebuilt from the aubio 0.4.9 source. It takes a 1024-sample Hann window
+  every hop (64 samples), computes HFC = Σ (k+1)·log(1+|X_k|), and applies aubio's peak picker:
+  the last 7 values filtered forward and back with aubio's biquad, minus their median, minus
+  threshold × their mean. A local peak above zero counts, unless the hop is under −70 dB. The
+  energy detector's own noise gate (`overNoise`) still applies, so the check adds nothing in
+  silence or hum. The 50 ms hold is shared, so the two checks can't both fire for one pick.
+- Thresholds by sensitivity: Low 0.4, Normal 0.25, High 0.4. `Settings::hfcThreshold` overrides
+  them (0 turns the check off). They were chosen on the same 22.9 min the comparison uses, so the
+  gain on new playing will be somewhat smaller.
+- Sweep (`compare.py --quick`, the Basic Pitch referee, 2383 picks):
+
+  | Sensitivity | HFC | Caught | Extra | F1 |
+  |---|---|---|---|---|
+  | Low | off | 65.5 % | 118 | 0.768 |
+  | Low | 0.4 | 73.6 % | 155 | 0.818 |
+  | Normal | off | 71.1 % | 152 | 0.801 |
+  | Normal | 0.25 | 77.5 % | 215 | 0.831 |
+  | High | off | 77.2 % | 342 | 0.806 |
+  | High | 0.4 | 78.9 % | 380 | 0.810 |
+  | as recorded | off | 72.6 % | 193 | 0.804 |
+  | as recorded | default | 77.6 % | 232 | 0.829 |
+
+  - Missed picks drop from 652 to 533 (18 % fewer).
+  - Right notes stay at 94.6 %. The delay median goes from 11.1 to 11.3 ms and the 90th
+    percentile from 17.7 to 19.2 ms: the HFC check fires later in the attack than the energy
+    jump.
+  - High gains little: its 4× energy ratio already catches most of what HFC finds. Lower
+    thresholds there only add extras (0.15: F1 0.802), hence 0.4.
+- Many of the "extra" notes are probably real. Of the 65 the check adds at Normal, 97 % sit on a
+  level rise of more than 6 dB (median 22 dB), and 22 repeat the note before within a second.
+  The referee leaves out 703 note starts, so it is the likelier of the two to be wrong there.
+- Synthetic re-picks (Karplus-Strong at any level, clipped, or damped by the pick first) are all
+  caught by the energy jump alone, so the unit test uses the DI take instead:
+  - "the HFC check finds the DI take's re-picks the energy jump misses" (`[dsp][di]`, skipped
+    without the take).
+  - It checks five picks the referee hears that only the HFC check finds.
+  - On that take the check adds 7 onsets (66 → 73): those 5 and 2 more.
+- Tests: 54 / 54.
+- Not yet tried live. The next session's analysis should show whether "dropped notes" fall
+  (sessions 7 and 8 missed 6 % and 2.6 %).
+
+## Ninth live session (2026-12-26, 16:13): the HFC check live
+- `captures/sessions/session-20261226-161304` (72 s, analog out on input 2). Organ, Fifths,
+  Normal (the user; the saved settings were out of date). The app was the 15:54 build, with the
+  HFC check.
+- Guitar peak −10 dBFS, no clipping; 60 Hz hum in the quiet parts, hum filter off.
+- 156 picks with a pitch, 148 heard on the C64. Possible picks the tracker didn't hear: 0
+  (sessions 7 and 8: 13 = 6 % and 2 = 2.6 %).
+- The HFC check's share: the same take through `sstr-notes` gives 139 notes with the check off
+  and 156 with it. 18 notes come only from the check, 1 goes (the same pick, 40 ms later). 17 of
+  the 18 play on the C64, 15 of them on the guitar's note. They are picks in fast runs, 0.2–0.4 s
+  apart, around 30–50 s: the ones the energy jump misses.
+- The 8 picks with no C64 note are all quick repeats of the note before (0.15–0.23 s after it),
+  inside Organ's 0.195 s accent, so the level hardly rises at the C64. Not tracker drops.
+- Latency: median 26.6 ms (session 8: 27.3), low strings 49 ms on 19 notes; 31 of 148 late.
+- Notes: in Fifths the analog out carries root and fifth, so the analyser often names the fifth
+  (+7, +19, +31: 28 notes); with those and its octave readings, 131 of 148 match.

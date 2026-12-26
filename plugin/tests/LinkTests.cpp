@@ -1009,7 +1009,7 @@ TEST_CASE ("match the SIDs: the level leaves out the DC", "[match]")
             b.sumSq[c] += v * v;
         }
     CHECK_THAT (sidmatch::levelDb (a, b), WithinAbs (-20.0, 0.01));
-    CHECK (sidmatch::levelDb (b, b) == -200.0);
+    CHECK (sidmatch::levelDb (b, b) < -199.0);   // nothing in between: -200
 }
 
 // The whole match against the fake C64U, with a fake audio stream: each SID's level from its
