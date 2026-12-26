@@ -12,11 +12,24 @@
       "displayName": "Debug",
       "binaryDir": "${sourceDir}/build/debug",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "SIDSTRING_COPY_PLUGINS": "OFF" }
+    },
+    {
+      "name": "dist",
+      "displayName": "Distribution (universal, no tests)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/dist",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_OSX_ARCHITECTURES": "arm64;x86_64",
+        "SIDSTRING_BUILD_TESTS": "OFF",
+        "SIDSTRING_COPY_PLUGINS": "OFF"
+      }
     }
   ],
   "buildPresets": [
     { "name": "release", "configurePreset": "release", "jobs": 8 },
-    { "name": "debug", "configurePreset": "debug", "jobs": 8 }
+    { "name": "debug", "configurePreset": "debug", "jobs": 8 },
+    { "name": "dist", "configurePreset": "dist", "jobs": 8 }
   ],
   "testPresets": [
     { "name": "release", "configurePreset": "release", "output": { "outputOnFailure": true } },

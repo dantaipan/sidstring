@@ -111,6 +111,13 @@ These changes last only while SIDstring is connected, and are never saved to the
 SIDstring puts the settings back when it disconnects or quits. If it was killed instead, it puts
 them back the next time it connects. It never changes the mixer's volumes.
 
+## Install
+
+Download `SIDstring-<version>.dmg` from the
+[releases page](https://github.com/dantaipan/sidstring/releases) (macOS 13 or later, Apple
+Silicon or Intel). It is signed and notarized. Drag the app onto Applications, and the plug-ins
+onto the Audio Unit and VST3 folders the disk image links to. Its Read Me covers the rest.
+
 ## Build
 
 ```sh
@@ -128,6 +135,10 @@ without copying the plugins. SIDstring keeps its settings, its restore file and 
 The standalone app asks for microphone access, because macOS treats the audio interface's input
 as a microphone. In a DAW, put SIDstring on the track the guitar is recorded on, with input
 monitoring on. A buffer of 64–128 samples keeps the C64 tight.
+
+`tools/make_release.sh` builds the release disk image: universal, signed with a Developer ID,
+notarized and stapled, in `dist/`. It needs the Developer ID certificate and notarytool
+credentials (see the top of the script).
 
 ## Layout
 
@@ -165,3 +176,8 @@ The probes that talk to the C64U refuse to run while SIDstring or SIDwire is con
 The test binary also has hidden hardware tests: run `sidstring-tests "[.hardware]"` with
 `SIDSTRING_HW_HOST` set to the C64U's address. One of them runs Match the SIDs, and keeps its
 result in its own file rather than SIDstring's.
+
+## License
+
+SIDstring is free software under the [GNU AGPL 3.0](LICENSE) or later, like SIDwire. It is built
+with [JUCE](https://juce.com), used under the AGPLv3.

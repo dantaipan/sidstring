@@ -3,6 +3,7 @@ __pycache__/
 config.local.toml
 captures/
 build/
+dist/
 *.wav
 !tests/data/*.wav
 .venv-compare/
