@@ -2,10 +2,11 @@
 
 <img src="docs/icon.png" alt="SIDstring icon" width="128" align="right">
 
-Play the real SID chips in a Commodore 64 Ultimate from an electric guitar. SIDstring listens to
-the guitar through an audio interface and works out each note you pick, plus every bend, slide
-and vibrato. It plays them on the C64U's SIDs over the network, through the Ultimate DMA
-Service. Nothing runs on the C64, which just sits at the BASIC prompt.
+Play the SIDs in a Commodore 64 Ultimate from an electric guitar: **real SID chips** in its
+sockets, **or the Ultimate's own emulated SIDs** (the UltiSIDs), with no chips at all. SIDstring
+listens to the guitar through an audio interface and works out each note you pick, plus every
+bend, slide and vibrato. It plays them on the C64U's SIDs over the network, through the Ultimate
+DMA Service. Nothing runs on the C64, which just sits at the BASIC prompt.
 
 SIDstring is a sibling of [SIDwire](https://github.com/dantaipan/sidwire), which does the same
 from a MIDI keyboard. It uses SIDwire's engine unchanged. SIDstring is a JUCE effect plugin
@@ -24,8 +25,17 @@ from a MIDI keyboard. It uses SIDwire's engine unchanged. SIDstring is a JUCE ef
 - **A C64 Ultimate** on your network, with **Web Remote Control** turned on. Turning on the
   **Ultimate DMA Service** (in Network Settings) makes SIDstring faster. Without it, SIDstring
   falls back to HTTP by itself.
-- **SID chips in both sockets** for everything below to work. SIDstring was developed on two
-  6581s. It plays with one chip, but Match the SIDs needs two.
+- **SIDs: real chips or the UltiSIDs.** SIDstring plays whichever SIDs the C64U has mapped
+  (its "SID Addressing" settings), and doesn't mind which kind they are:
+  - **Real SID chips** (6581 or 8580) in the C64U's sockets. SIDstring was developed on two
+    6581s. One chip is enough to play; Match the SIDs needs a chip in each socket.
+  - **The UltiSIDs**, the C64U's built-in SID emulations: no chips needed. An empty socket is
+    skipped, so with no chips SIDstring plays the UltiSIDs the C64U has mapped. Setting Voices to
+    24 or 30 (Setup, More settings) splits them into 8 SIDs, for the planned Spectral SID.
+  - Real chips and UltiSIDs can also be mixed, for example a chip as SID 1 and an UltiSID as
+    SID 2.
+  - **Only for real chips:** Match the SIDs and Play on. UltiSIDs all sound alike, so there is
+    nothing to match or choose between.
 - **An electric guitar and an audio interface.** SIDstring was developed on a Focusrite
   Scarlett 2i2 4th Gen, with the guitar in input 1.
 - **A way to hear the C64.** Its own audio out is best for playing. You can also play the
@@ -70,6 +80,8 @@ before connecting the other.
   - If an overtone takes over a ringing string, the C64 keeps playing the original note.
 
 ### Match the SIDs
+
+For real chips in both sockets; with UltiSIDs there is nothing to match.
 
 No two 6581 chips sound exactly alike, and their filters differ most. On the development C64U,
 one chip was 4–6 dB quieter than the other with the same filter settings. Notes go to the two

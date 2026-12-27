@@ -893,7 +893,9 @@ TEST_CASE ("C64 audio Mono puts the stream in the middle; Stereo keeps its sides
                     ++sent;
                     udp.write ("127.0.0.1", rx.stats().port, pkt, (int) sizeof pkt);
                 }
-                REQUIRE (waitFor ([&] { return rx.stats().packets >= sent; }, 1000));
+                // UDP on localhost can still drop a packet on a busy machine (GitHub's Windows
+                // runner did): wait for it a while, but don't fail on one; the total is checked below
+                waitFor ([&] { return rx.stats().packets >= sent; }, 200);
                 buf.clear();
                 p.processBlock (buf, mb);
                 if (t > 0.2)
@@ -902,6 +904,7 @@ TEST_CASE ("C64 audio Mono puts the stream in the middle; Stereo keeps its sides
                     peakR = std::max (peakR, (double) buf.getMagnitude (1, 0, block));
                 }
             }
+            REQUIRE (rx.stats().packets >= sent * 9 / 10);
             rx.stop (false);
             INFO ("peaks: left " << peakL << ", right " << peakR);
             if (stereo)
