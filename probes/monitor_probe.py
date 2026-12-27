@@ -31,11 +31,11 @@ PAL_CLOCK = 985248
 SR = 48000
 STREAM_RATE = 47983.0
 PORT = 11006
-CLK = time.CLOCK_MONOTONIC_RAW
+CLK = getattr(time, "CLOCK_MONOTONIC_RAW", None)   # None on Windows: perf_counter instead
 
 
 def now() -> float:
-    return time.clock_gettime(CLK)
+    return time.clock_gettime(CLK) if CLK is not None else time.perf_counter()
 
 
 class InputRecorder:

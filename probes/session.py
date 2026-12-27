@@ -43,7 +43,11 @@ SR = 48000
 DEVICE = "Scarlett 2i2 4th Gen"
 SESSIONS = ROOT / "captures" / "sessions"
 REPORT_TOOL = ROOT / "build" / "release" / "dsp" / "sstr-track-report"
-SETTINGS = Path.home() / "Library" / "Application Support" / "SIDstring.settings"
+if sys.platform == "win32":   # %APPDATA%\SIDstring\SIDstring.settings
+    import os
+    SETTINGS = Path(os.environ.get("APPDATA", Path.home())) / "SIDstring" / "SIDstring.settings"
+else:
+    SETTINGS = Path.home() / "Library" / "Application Support" / "SIDstring.settings"
 
 N_FFT, HOP = 1024, 48         # onset analysis: 21 ms frames every 1 ms
 FLUX_WIDEN = 3                # each bin's past includes its neighbours (so a bend isn't a new note)
@@ -155,6 +159,8 @@ def apply_overrides(settings: dict | None, sets: list[str]) -> dict | None:
 
 def record(args) -> Path | None:
     import sounddevice as sd
+    if str(args.device).isdigit():   # a device number, as sounddevice lists them
+        args.device = int(args.device)
     from monitor_probe import InputRecorder
 
     class Recorder(InputRecorder):
@@ -188,8 +194,11 @@ def record(args) -> Path | None:
           + ("Play now." if args.check else f"Up to {seconds:.0f} s; Ctrl-C ends it."), flush=True)
     with Recorder(args.device, nin) as rec:
         start, shown = time.monotonic(), 0
+        stop_file = Path(args.stop_file) if getattr(args, "stop_file", None) else None
         while not stop["now"] and time.monotonic() - start < seconds:
             time.sleep(0.25)
+            if stop_file and stop_file.exists():   # for a remote shell that can't send Ctrl-C
+                break
             if time.monotonic() - start >= (5 if not args.check else 2) * (shown + 1):
                 blocks = rec.blocks[-int(SR * 2 / 512):]
                 if blocks:
@@ -760,6 +769,7 @@ def main():
         p.add_argument("--wet", type=int, default=2, help="the C64U analog out's input (default 2)")
         p.add_argument("--seconds", type=float, default=8 if cmd == "check" else 600)
         p.add_argument("--out")
+        p.add_argument("--stop-file", help="end the recording when this file appears (instead of Ctrl-C)")
         p.set_defaults(check=cmd == "check")
     p = sub.add_parser("analyse")
     p.add_argument("wav")

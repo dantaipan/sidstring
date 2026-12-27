@@ -6,13 +6,17 @@ service serves one connection at a time and two programs would fight over the SI
 """
 from __future__ import annotations
 
-import fcntl
 import socket
 import struct
 import sys
 import time
 import tomllib
 from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:   # Windows: the recorder works there, the probes that drive the C64U don't
+    fcntl = None
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "external" / "sidwire"))
@@ -39,6 +43,8 @@ class Lock:
         self.path = f"/tmp/midi-sid-bridge-{h}.lock"
 
     def __enter__(self):
+        if fcntl is None:
+            raise SystemExit("The probes that drive the C64U run on macOS only.")
         self.f = open(self.path, "a+")
         try:
             fcntl.flock(self.f, fcntl.LOCK_EX | fcntl.LOCK_NB)

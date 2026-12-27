@@ -24,6 +24,25 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#if ! JUCE_WINDOWS
+ #include <time.h>
+#endif
+
+namespace {
+/// Seconds on the clock the probes' capture logs use (CLOCK_MONOTONIC_RAW on macOS, so the logs
+/// line up with probes/*.py there; the steady clock elsewhere).
+double monoSeconds()
+{
+   #if JUCE_WINDOWS
+    return std::chrono::duration<double> (std::chrono::steady_clock::now().time_since_epoch()).count();
+   #else
+    timespec ts {};
+    clock_gettime (CLOCK_MONOTONIC_RAW, &ts);
+    return (double) ts.tv_sec + (double) ts.tv_nsec * 1e-9;
+   #endif
+}
+}
+
 using msid::test::FakeC64U;
 using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::WithinAbs;
@@ -546,10 +565,10 @@ double worstDetune (const std::vector<float>& out, const std::vector<std::pair<d
     for (size_t at = (size_t) (0.5 * 48000); at + 2048 < out.size(); at += 1024)
     {
         const double ts = (double) at / 48000.0;
-        bool near = false;
+        bool nearHole = false;   // not "near": a macro in Windows' headers
         for (auto& [h, len] : holes)
-            near = near || (ts > h - 0.05 && ts < h + len + 0.3);
-        if (near)
+            nearHole = nearHole || (ts > h - 0.05 && ts < h + len + 0.3);
+        if (nearHole)
             continue;
         auto p = mpm.estimate (out.data() + at, 2048);
         if (p.hz > 0)
@@ -1405,9 +1424,7 @@ TEST_CASE ("hardware: a guitar take plays the C64U", "[.hardware]")
         rec.copyFrom (0, (int) (at - start), x.data() + at, n);
         if (clockLog)
         {
-            timespec ts {};
-            clock_gettime (CLOCK_MONOTONIC_RAW, &ts);
-            *clockLog << juce::String ((juce::int64) at) << " " << juce::String ((double) ts.tv_sec + (double) ts.tv_nsec * 1e-9, 6) << "\n";
+            *clockLog << juce::String ((juce::int64) at) << " " << juce::String (monoSeconds(), 6) << "\n";
         }
         p.processBlock (buf, mb);
         rec.copyFrom (1, (int) (at - start), buf, 0, 0, n);
@@ -1516,9 +1533,7 @@ TEST_CASE ("hardware: fixed notes without the tracker", "[.hardware]")
         const int ch = rotate ? k++ % juce::jmax (1, p.link().channels()) : 0;
         if (clockLog)
         {
-            timespec ts {};
-            clock_gettime (CLOCK_MONOTONIC_RAW, &ts);
-            *clockLog << juce::String ((double) ts.tv_sec + (double) ts.tv_nsec * 1e-9, 6) << "\n";
+            *clockLog << juce::String (monoSeconds(), 6) << "\n";
         }
         p.link().pushEvent (msid::MidiEvent::noteOn (ch, t.getIntValue(), 127));
         run (hold);

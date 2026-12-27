@@ -47,6 +47,11 @@ target_compile_definitions(SidString PUBLIC
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0)
 
+if(SIDSTRING_ASIO)   # Windows: see the top-level CMakeLists.txt
+    target_compile_definitions(SidString PUBLIC JUCE_ASIO=1)
+    target_include_directories(SidString PRIVATE ${asiosdk_SOURCE_DIR}/common)
+endif()
+
 target_link_libraries(SidString
     PRIVATE
         msid::core

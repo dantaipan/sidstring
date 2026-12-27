@@ -3,7 +3,7 @@
 // Setup choosing the audio device. Unlike SIDwire it needs its audio input, so the holder's
 // feedback-protection input mute is switched off (a guitar can't feed back).
 //
-// Settings: ~/Library/Application Support/SIDstring.settings.
+// Settings: ~/Library/Application Support/SIDstring.settings (%APPDATA%\SIDstring on Windows).
 #include "PluginEditor.h"      // ours first: the plugin-client headers below change the namespace context
 #include "Migration.h"
 #include "StandaloneHooks.h"
@@ -20,6 +20,70 @@
 #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
 
 namespace {
+
+#if JUCE_WINDOWS
+/// The first time on Windows (no saved audio setup): the audio interface's own ASIO driver, with a
+/// 128-sample buffer. JUCE's default, Windows Audio in shared mode, measured 138 ms from pick to C64
+/// on a Scarlett 2i2, against 29 ms on its ASIO driver (NOTES.md). The driver to try first is the
+/// one whose name shares a word with a connected Windows Audio input ("Focusrite USB ASIO" for
+/// "Analogue 1 + 2 (Focusrite USB Audio)"); a driver whose hardware isn't there fails to open and
+/// the next is tried. The motherboard's Realtek ASIO is never picked: a guitar isn't plugged in
+/// there. If no ASIO driver opens with inputs, JUCE's choice stays.
+void pickAsioOnFirstRun (juce::AudioDeviceManager& dm)
+{
+    juce::AudioIODeviceType* asio = nullptr;
+    juce::StringArray inputWords;
+    static const juce::StringArray generic { "usb", "audio", "asio", "device", "driver", "input", "inputs", "microphone",
+                                             "line", "analogue", "analog", "stereo", "digital", "interface", "speakers",
+                                             "virtual", "mixer", "wave", "capture", "primary", "sound", "high", "definition" };
+    for (auto* t : dm.getAvailableDeviceTypes())
+    {
+        if (t->getTypeName() == "ASIO")
+            asio = t;
+        else if (t->getTypeName() == "Windows Audio")
+        {
+            t->scanForDevices();
+            for (auto& name : t->getDeviceNames (true))
+                for (auto w : juce::StringArray::fromTokens (name.toLowerCase(), " ()-_+/", {}))
+                    if (w.length() >= 3 && ! w.containsOnly ("0123456789") && ! generic.contains (w))
+                        inputWords.addIfNotAlreadyThere (w);
+        }
+    }
+    if (asio == nullptr)
+        return;
+    asio->scanForDevices();
+    struct Candidate { juce::String name; int score; };
+    std::vector<Candidate> drivers;
+    for (auto& name : asio->getDeviceNames (true))
+    {
+        if (name.containsIgnoreCase ("Realtek") || name.containsIgnoreCase ("ASIO4ALL"))
+            continue;
+        int score = 0;
+        for (auto w : juce::StringArray::fromTokens (name.toLowerCase(), " ()-_+/", {}))
+            score += inputWords.contains (w) ? 1 : 0;
+        drivers.push_back ({ name, score });
+    }
+    std::stable_sort (drivers.begin(), drivers.end(), [] (auto& a, auto& b) { return a.score > b.score; });
+    if (drivers.empty())
+        return;
+
+    const auto oldType = dm.getCurrentAudioDeviceType();
+    const auto oldSetup = dm.getAudioDeviceSetup();
+    dm.setCurrentAudioDeviceType ("ASIO", true);
+    for (auto& d : drivers)
+    {
+        auto setup = dm.getAudioDeviceSetup();
+        setup.inputDeviceName = setup.outputDeviceName = d.name;
+        setup.bufferSize = 128;
+        setup.useDefaultInputChannels = setup.useDefaultOutputChannels = true;
+        if (dm.setAudioDeviceSetup (setup, true).isEmpty())
+            if (auto* dev = dm.getCurrentAudioDevice(); dev != nullptr && dev->getActiveInputChannels().countNumberOfSetBits() > 0)
+                return;
+    }
+    dm.setCurrentAudioDeviceType (oldType, true);   // nothing opened: back to JUCE's choice
+    dm.setAudioDeviceSetup (oldSetup, true);
+}
+#endif
 
 class MainWindow final : public juce::DocumentWindow
 {
@@ -80,7 +144,24 @@ public:
         // for the inner braces and makes two { 2 ins, 0 outs } entries: no output at all)
         juce::Array<juce::StandalonePluginHolder::PluginInOuts> channels;
         channels.add ({ 2, 2 });
+       #if JUCE_WINDOWS
+        const bool firstRun = ! properties.getUserSettings()->containsKey ("audioSetup");
+       #endif
         holder = std::make_unique<juce::StandalonePluginHolder> (properties.getUserSettings(), false, juce::String(), nullptr, channels);
+       #if JUCE_WINDOWS
+        if (firstRun)
+        {
+            pickAsioOnFirstRun (holder->deviceManager);
+            holder->saveAudioDeviceState();   // now, so a crash or a kill doesn't bring back the slow default
+            properties.saveIfNeeded();
+        }
+        else if (juce::SystemStats::getEnvironmentVariable ("SIDSTRING_FIRST_RUN_TEST", {}).isNotEmpty())
+        {
+            // diagnostics: from JUCE's default device type, as on a first run, without saving anything
+            holder->deviceManager.setCurrentAudioDeviceType ("Windows Audio", true);
+            pickAsioOnFirstRun (holder->deviceManager);
+        }
+       #endif
         jassert (holder->getNumOutputChannels() == 2);
         holder->getMuteInputValue().setValue (false);   // the guitar is the point
         for (auto& d : juce::MidiInput::getAvailableDevices())

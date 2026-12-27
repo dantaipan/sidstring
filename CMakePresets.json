@@ -24,15 +24,37 @@
         "SIDSTRING_BUILD_TESTS": "OFF",
         "SIDSTRING_COPY_PLUGINS": "OFF"
       }
+    },
+    {
+      "name": "win-base",
+      "hidden": true,
+      "generator": "Visual Studio 17 2022",
+      "architecture": { "value": "x64", "strategy": "set" },
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
+      "cacheVariables": {
+        "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreaded$<$<CONFIG:Debug>:Debug>",
+        "SIDSTRING_COPY_PLUGINS": "OFF"
+      }
+    },
+    { "name": "win-release", "displayName": "Windows x64 Release (with tests)", "inherits": "win-base" },
+    {
+      "name": "win-dist",
+      "displayName": "Windows x64 distribution (no tests)",
+      "inherits": "win-base",
+      "cacheVariables": { "SIDSTRING_BUILD_TESTS": "OFF" }
     }
   ],
   "buildPresets": [
     { "name": "release", "configurePreset": "release", "jobs": 8 },
     { "name": "debug", "configurePreset": "debug", "jobs": 8 },
-    { "name": "dist", "configurePreset": "dist", "jobs": 8 }
+    { "name": "dist", "configurePreset": "dist", "jobs": 8 },
+    { "name": "win-release", "configurePreset": "win-release", "configuration": "Release" },
+    { "name": "win-dist", "configurePreset": "win-dist", "configuration": "Release" }
   ],
   "testPresets": [
     { "name": "release", "configurePreset": "release", "output": { "outputOnFailure": true } },
-    { "name": "debug", "configurePreset": "debug", "output": { "outputOnFailure": true } }
+    { "name": "debug", "configurePreset": "debug", "output": { "outputOnFailure": true } },
+    { "name": "win-release", "configurePreset": "win-release", "configuration": "Release", "output": { "outputOnFailure": true } }
   ]
 }

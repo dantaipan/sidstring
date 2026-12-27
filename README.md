@@ -9,7 +9,7 @@ Service. Nothing runs on the C64, which just sits at the BASIC prompt.
 
 SIDstring is a sibling of [SIDwire](https://github.com/dantaipan/sidwire), which does the same
 from a MIDI keyboard. It uses SIDwire's engine unchanged. SIDstring is a JUCE effect plugin
-(VST3 and AU) plus a standalone app, built and tested on macOS.
+(VST3 and AU) plus a standalone app, for macOS and Windows.
 
 **Status:** work in progress.
 
@@ -142,6 +142,38 @@ monitoring on. A buffer of 64–128 samples keeps the C64 tight.
 notarized and stapled, in `dist/`. It needs the Developer ID certificate and notarytool
 credentials (see the top of the script).
 
+### On Windows
+
+SIDstring runs on Windows 10 and 11 (x64): the standalone app and the VST3 plug-in (there's no
+AU on Windows). `SIDstring-<version>-Setup.exe` on the releases page installs both:
+
+- The app goes in `Program Files\SIDstring`, with a Start menu entry, and the plug-in in
+  `Common Files\VST3`. Rescan plug-ins in your DAW.
+- The first time, the app picks your interface's **ASIO** driver by itself, if it has one, with
+  a 128-sample buffer. Check it on the Setup page. Windows' own audio (JUCE's default) measured
+  138 ms from pick to C64 on a Scarlett 2i2; its ASIO driver measured 29 ms, as on the Mac. With
+  **Windows Audio** instead, Windows must let desktop apps use the microphone (Settings > Privacy
+  & security > Microphone).
+- The installer isn't signed yet, so SmartScreen may say it "protected your PC": click
+  **More info**, then **Run anyway**.
+- It adds a Windows Firewall rule so the app can receive the C64U's audio stream (over UDP),
+  which Match the SIDs needs. Uninstalling removes it. In a DAW the plug-in runs inside the DAW:
+  if Windows asks whether the DAW may use the network, allow it on private networks.
+- Settings, the restore file and the SID match live in `%APPDATA%\SIDstring`.
+
+To build it you need Visual Studio 2022 (or its Build Tools) with the C++ workload, and CMake.
+Configuring downloads Steinberg's ASIO SDK and checks it against its hash (see
+`CMakeLists.txt`); `-DSIDSTRING_ASIO=OFF` builds without it.
+
+```powershell
+cmake --preset win-release; cmake --build --preset win-release; ctest --preset win-release
+```
+
+`tools/make_release_windows.ps1` builds the installer with Inno Setup. Pushing a `v<version>` tag
+is enough: the Windows workflow (`.github/workflows/windows.yml`) builds the installer, attaches
+it to the GitHub release and adds its SHA-256 to the notes. The probes in `probes/` were written
+and used on macOS.
+
 ## Layout
 
 | Folder | What's in it |
@@ -182,4 +214,5 @@ result in its own file rather than SIDstring's.
 ## License
 
 SIDstring is free software under the [GNU AGPL 3.0](LICENSE) or later, like SIDwire. It is built
-with [JUCE](https://juce.com), used under the AGPLv3.
+with [JUCE](https://juce.com), used under the AGPLv3. The Windows app also uses Steinberg's ASIO
+SDK, under the GPLv3. ASIO is a registered trademark of Steinberg Media Technologies GmbH.

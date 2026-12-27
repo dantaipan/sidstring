@@ -998,3 +998,55 @@ glitched more ("almost gave up") and that "With the string" sounded bad.
   - The user: with 24 / 30 voices (UltiSIDs) Play on changes nothing. `LinkStatus::realChips`
     (SID 1 or SID 2 is a socket's chip) now dims it there, labelled "Play on: real SIDs only".
     Test against the fake C64U with UltiSIDs mapped. 56 / 56.
+
+## Windows port (2026-12-26)
+
+The user asked for a Windows port, since SIDwire has one.
+
+**Build:** the same code builds with MSVC (VS 2022 Build Tools, on the Windows 11 test PC that
+SIDwire uses). Three fixes were needed:
+- `M_PI` needs `_USE_MATH_DEFINES` (set for MSVC in the top-level CMakeLists.txt).
+- In the tests, `near` is a macro in Windows' headers, and `clock_gettime(CLOCK_MONOTONIC_RAW)`
+  is POSIX only (now `monoSeconds()`, the steady clock on Windows).
+- In the probes, `fcntl` and `time.CLOCK_MONOTONIC_RAW` don't exist on Windows. The recorder
+  now runs there; the probes that drive the C64U stay macOS only.
+
+All 56 tests pass on the PC. Two skip, because the DI take isn't in the repo.
+
+**ASIO:** the user chose ASIO plus Windows Audio for the standalone app.
+- Steinberg's ASIO SDK has had a GPLv3 option since October 2025 (the licence files in the SDK
+  zip say so), and GPLv3 can be combined with SIDstring's AGPLv3.
+- Configuring on Windows downloads ASIO SDK 2.3.5 from download.steinberg.net and checks its
+  SHA-256. It is never kept in the repo. JUCE_ASIO=1 is set for the plugin target.
+- Using the name "ASIO" is allowed under the GPLv3 option, with the attribution "ASIO is a
+  registered trademark of Steinberg Media Technologies GmbH" (README, the Windows read-me).
+
+**Live session on the PC** (Scarlett 2i2, Focusrite USB ASIO driver, recorded on the PC with
+`session.py record --device <WASAPI input> --stop-file`):
+- First take: the app's starting audio setup. The user found it hard to play: pick → C64 had a
+  median of 138 ms, 90% within 148 ms. The delay was steady, so it came from the audio
+  buffering, not the network or the tracker.
+- Second take, after the user picked ASIO, Focusrite USB ASIO, 128 samples:
+  - pick → C64 median 29 ms, 90% 66 ms (the Mac session the same day: 31 and 59 ms);
+  - 81 of 89 picks played, 2 cents median error.
+  - The 30 "extra" C64 notes were same-note level wobbles ("probably a bend A2->A2"), the
+    analyser's usual artefact.
+- So the first run on Windows now picks ASIO by itself (`pickAsioOnFirstRun` in
+  StandaloneApp.cpp):
+  - The driver tried first is the one whose name shares a word with a Windows Audio input
+    (Focusrite for "Analogue 1 + 2 (Focusrite USB Audio)").
+  - Drivers whose hardware isn't there fail to open, and the next is tried. Realtek and
+    ASIO4ALL are skipped.
+  - The buffer is 128 samples, and the choice is saved at once.
+  - It only happens with no saved audio setup. `SIDSTRING_FIRST_RUN_TEST=1` runs it from
+    Windows Audio without saving anything.
+  - On the test PC it picked Focusrite USB ASIO, over Focusrite Thunderbolt (no hardware), the
+    Ableton and Valeton drivers, and Realtek.
+
+**Installer:** Inno Setup, adapted from SIDwire's (`tools/windows/sidstring.iss`, a new AppId):
+- the app and the VST3;
+- a firewall rule for UDP, since Match the SIDs needs the audio stream. The user's first
+  match on the PC worked.
+
+`tools/make_release_windows.ps1` builds the installer, and `.github/workflows/windows.yml`
+builds and tests on every push and attaches the installer to a `v*` release.
