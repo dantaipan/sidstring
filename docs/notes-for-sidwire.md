@@ -8,7 +8,7 @@ for each. Nothing here has been changed in SIDwire. Each item would be its own S
 - Measurements are from one C64 Ultimate with two 6581s (socket 1 and socket 2), December 2026.
 - SIDstring paths are in `~/Documents/dev/SIDstring`. SIDstring's `NOTES.md` has the full
   measurements, under the section names quoted below.
-- SIDwire was checked at 0.3.4 (`226c673`).
+- SIDwire was checked at 0.3.4 (`226c673`). Item 10 (Windows) was added after SIDstring 0.2.0.
 
 ## 1. Two real SIDs sound different, and SIDwire alternates notes between them
 
@@ -175,3 +175,67 @@ wants fewer chips per phrase (item 1), the A = D = R approach removes the need t
 - **Test isolation:** SIDstring's test program points every user file at a temporary copy, so
   tests never change real settings. A hardware test can be given a real file through an
   environment variable (`SIDSTRING_HW_MATCH`). Worth copying if SIDwire adds per-C64U files.
+
+## 10. Windows: what SIDstring's port turned up
+
+SIDstring 0.2.0 runs on Windows, ported the way SIDwire was (presets, Inno Setup, the same
+workflow). Measured on the Windows 11 test PC with a Scarlett 2i2. In `NOTES.md` this is
+"Windows port".
+
+**JUCE's default audio on Windows is slow.** With no saved setup, JUCE starts on Windows Audio in
+shared mode. In SIDstring, pick to C64 was 138 ms (median, very steady). On the Scarlett's ASIO
+driver at 128 samples it was 29 ms, the same as the Mac.
+- SIDwire's notes don't wait on the audio device: device MIDI goes through `directNoteEvents` to
+  `drainEvents()`, not `processBlock`. So this doesn't slow SIDwire's notes.
+- It does slow **Stream C64U audio** in SIDwire's standalone app on Windows, which plays through
+  that default device. It also slows host MIDI in a DAW whose buffer is large, but that is the
+  host's setting.
+
+**ASIO is now possible for an AGPL app.**
+- Steinberg added a GPLv3 option to the ASIO SDK in October 2025. The licence files in the SDK
+  zip say so, and GPLv3 code may be combined with AGPLv3 code.
+- SIDstring downloads ASIO SDK 2.3.5 at configure time, from
+  `https://download.steinberg.net/sdk_downloads/ASIO-SDK_2.3.5_2026-12-10.zip`, and checks its
+  SHA-256 (`ef5c3d2d…8da6`), with FetchContent and `SOURCE_SUBDIR no-cmake` so the SDK's own
+  CMake project isn't built. It then sets `JUCE_ASIO=1` and adds the SDK's `common/` to the
+  include path. The SDK is never kept in the repo. See SIDstring's top-level `CMakeLists.txt`.
+- Using the name "ASIO" requires the line "ASIO is a registered trademark of Steinberg Media
+  Technologies GmbH" (in the README and the Windows read-me).
+
+**SIDstring's first run picks the ASIO driver** (`pickAsioOnFirstRun` in
+`plugin/Source/StandaloneApp.cpp`):
+- It tries the driver whose name shares a word with a Windows Audio input first ("Focusrite USB
+  ASIO" for "Analogue 1 + 2 (Focusrite USB Audio)").
+- A driver whose hardware isn't there fails to open, and the next is tried. Realtek and ASIO4ALL
+  are skipped.
+- It asks for 128 samples, saves the choice at once, and only runs with no saved setup.
+- **For SIDwire:** if Stream C64U audio's lag matters on Windows, the same build switch and a
+  first-run choice would cut it. For an output-only app, the low-latency WASAPI mode may be
+  enough without ASIO; that hasn't been measured.
+
+**MSVC and Windows headers:**
+- `near` (and `far`) are macros in Windows' headers: a variable named `near` doesn't compile.
+- `M_PI` needs `_USE_MATH_DEFINES`.
+- `clock_gettime` doesn't exist. SIDwire already builds on Windows, so this only matters for new
+  code.
+
+**Testing on Windows:**
+- **JUCE ignores the `APPDATA` environment variable.** `userApplicationDataDirectory` comes from
+  the shell folder API, so a test can't point the app's settings at a temporary folder that way.
+  SIDstring added a diagnostics switch instead (`SIDSTRING_FIRST_RUN_TEST`).
+- **UDP on localhost drops packets on GitHub's Windows runner.** A SIDstring test that waited for
+  every packet of a fake audio stream failed in CI but passed on the PC. It now waits briefly per
+  packet and requires 90% of them. SIDwire's stream tests don't count packets strictly, but
+  avoid that pattern in new tests.
+- **Over ssh, Windows `timeout` fails** ("Input redirection is not supported"), and a GUI app
+  started from ssh runs without a window. A small PowerShell script with `Start-Process`,
+  `Start-Sleep` and `Stop-Process` works for headless checks.
+- **Python probes:** `fcntl` and `time.CLOCK_MONOTONIC_RAW` don't exist on Windows. SIDwire's
+  `bridge.py` imports `fcntl`, which is fine since it is macOS only. Any probe meant for Windows
+  needs a fallback, as SIDstring's `probes/c64u.py` and `monitor_probe.py` now have.
+- **Recording while the app holds ASIO:** the Focusrite driver let SIDstring use ASIO while a
+  recorder read the same interface through WASAPI, at 48 kHz on both.
+
+**Release:** SIDstring's first tag push did start the Windows workflow; SIDwire's first one
+didn't. Pushing the tag before creating the release, then `gh release create --verify-tag`, gave
+CI's release job a release to attach to within its 30-minute wait.
